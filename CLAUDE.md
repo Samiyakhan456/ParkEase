@@ -65,6 +65,14 @@ another project on this Mac: use `API_PORT=8001 make up`.
   put secrets in an outbox payload.
 - Rate limits: `RateLimiter.enforce(Rule(...), subject)` in the router; values go in
   `docs/DECISIONS.md`.
+- Sensitive fields (bank, identity numbers): encrypt with `FieldCipherDep`
+  (`app.core.crypto`), return only `mask(...)`, put field names (never values) in audit rows.
+- Uploads: read with `read_limited`, validate with `app.core.uploads` (`clean_photo`,
+  `check_document`), store under a `random_key` in `PublicStorageDep` (served at /media) or
+  `PrivateStorageDep` (never served statically); delete the file if the commit fails. Upload
+  routes declare their body cap with `openapi_extra=max_body(n)`.
+- Cross-module reactions go through outbox handlers registered in `app/worker.py`
+  (e.g. `listing/handlers.py`); handlers never commit and must be idempotent.
 - Tests run against real PostgreSQL/PostGIS and Redis, never SQLite or mocks for anything with
   constraints, locks or geography. Rule tests carry the rule ID in their name.
   `tests/factories.py` creates users and bearer headers quickly.
@@ -73,8 +81,8 @@ another project on this Mac: use `API_PORT=8001 make up`.
 | Gate | Scope | Status |
 |---|---|---|
 | G0 | Scaffold: layout, compose, config, logging, request IDs, error envelope, health/ready/metrics, Alembic baseline, CI, lint/types, import-linter, this file | Done (approved) |
-| G1 | Identity, RBAC, audit logs, outbox + worker, rate limiting | Done (awaiting owner approval) |
-| G2 | Host onboarding, listings, uploads, admin verification, field encryption | Not started |
+| G1 | Identity, RBAC, audit logs, outbox + worker, rate limiting | Done (approved) |
+| G2 | Host onboarding, listings, uploads, admin verification, field encryption | Done (awaiting owner approval) |
 | G3 | Geo discovery, seed (10k listings), first app pages | Not started |
 | G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Not started |
 | G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Not started |

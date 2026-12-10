@@ -1,5 +1,7 @@
 """Application settings, read from environment variables (see .env.example)."""
 
+import base64
+import binascii
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
@@ -13,6 +15,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 # Production refuses it (and any secret shorter than 32 characters).
 DEVELOPMENT_JWT_SECRET = "REMOVED-RETIRED-DEV-SECRET"  # noqa: S105
 MIN_PRODUCTION_SECRET_LENGTH = 32
+# A valid Fernet key, used only outside production when FIELD_ENCRYPTION_KEY is empty.
+# Production refuses it.
+DEVELOPMENT_FIELD_ENCRYPTION_KEY = "REMOVED-RETIRED-DEV-SECRET"
 
 
 class Settings(BaseSettings):
@@ -46,6 +51,15 @@ class Settings(BaseSettings):
     mail_from: str = "ParkEase <no-reply@parkease.local>"
     sms_provider: Literal["mailpit"] = "mailpit"
 
+    # Field encryption (spec 16.3): Fernet keys, comma-separated. The first encrypts; all of
+    # them decrypt, so a key can be rotated without rewriting old rows at once.
+    field_encryption_key: str = ""
+
+    # Uploads (spec 2.3). Listing photos are public and served at /media; verification
+    # documents live in a separate private directory and are never served statically.
+    storage_dir: Path = Path("/data/uploads")
+    private_storage_dir: Path = Path("/data/private")
+
     @model_validator(mode="after")
     def _check_secrets(self) -> Self:
         if self.env == "production":
@@ -60,11 +74,35 @@ class Settings(BaseSettings):
                 )
         elif not self.jwt_secret:
             self.jwt_secret = DEVELOPMENT_JWT_SECRET
+
+        if not self.field_encryption_key and not self.is_production:
+            self.field_encryption_key = DEVELOPMENT_FIELD_ENCRYPTION_KEY
+        keys = self.field_encryption_keys
+        if not keys or not all(_is_fernet_key(key) for key in keys):
+            raise ValueError(
+                "FIELD_ENCRYPTION_KEY must be one or more comma-separated Fernet keys "
+                '(python -c "from cryptography.fernet import Fernet; '
+                'print(Fernet.generate_key().decode())")'
+            )
+        if self.is_production and DEVELOPMENT_FIELD_ENCRYPTION_KEY in keys:
+            raise ValueError("FIELD_ENCRYPTION_KEY must not be the development key in production")
         return self
+
+    @property
+    def field_encryption_keys(self) -> list[str]:
+        return [key.strip() for key in self.field_encryption_key.split(",") if key.strip()]
 
     @property
     def is_production(self) -> bool:
         return self.env == "production"
+
+
+def _is_fernet_key(key: str) -> bool:
+    """A Fernet key is 32 bytes in URL-safe base64."""
+    try:
+        return len(base64.urlsafe_b64decode(key.encode())) == 32
+    except (ValueError, binascii.Error):
+        return False
 
 
 @lru_cache

@@ -2,6 +2,7 @@
 docker-compose (`make services`), never SQLite or mocks (spec section 18)."""
 
 import os
+import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +34,9 @@ TEST_MAILPIT_API = os.environ.get("TEST_MAILPIT_API", "http://localhost:8025")
 UNREACHABLE_DATABASE_URL = "postgresql+psycopg://parkease:parkease@127.0.0.1:5499/parkease"
 UNREACHABLE_REDIS_URL = "redis://127.0.0.1:6399/0"
 FROZEN_AT = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+# Upload directories for apps built with make_settings() alone; the `settings` fixture gives
+# each test its own.
+_SHARED_STORAGE = Path(tempfile.mkdtemp(prefix="parkease-tests-"))
 
 
 def alembic_config(database_url: str) -> Config:
@@ -65,14 +69,20 @@ def make_settings(**overrides: object) -> Settings:
         "metrics_token": "",
         "smtp_host": TEST_SMTP_HOST,
         "public_base_url": "http://parkease.test",
+        "storage_dir": _SHARED_STORAGE / "uploads",
+        "private_storage_dir": _SHARED_STORAGE / "private",
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]
 
 
 @pytest.fixture
-def settings(database_url: str) -> Settings:
-    return make_settings(database_url=database_url)
+def settings(database_url: str, tmp_path: Path) -> Settings:
+    return make_settings(
+        database_url=database_url,
+        storage_dir=tmp_path / "uploads",
+        private_storage_dir=tmp_path / "private",
+    )
 
 
 @pytest.fixture

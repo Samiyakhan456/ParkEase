@@ -10,7 +10,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -669,6 +669,29 @@ def reactivate_user(
     session.commit()
     log.info("admin.user_reactivated", user_id=str(user.id), admin_id=str(admin.user_id))
     return _admin_response(user)
+
+
+# ---------- for other modules (no commit: they run inside the caller's transaction) ----------
+
+
+def grant_role(session: Session, user_id: uuid.UUID, role: Role) -> bool:
+    """Add `role` to the user (e.g. HOST when they register as a host, HOST-F1). Flushes but
+    does not commit, so the caller's operation stays one transaction. Returns False if the
+    user already held the role."""
+    user = _get_user(session, user_id, lock=True)
+    if role in _roles(user):
+        return False
+    user.roles.append(UserRole(role=role.value))
+    session.flush()
+    return True
+
+
+def get_users(session: Session, user_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, UserResponse]:
+    """Several users at once (admin queues), keyed by id. Unknown ids are left out."""
+    if not user_ids:
+        return {}
+    users = session.execute(select(User).where(User.id.in_(set(user_ids)))).scalars()
+    return {user.id: to_response(user) for user in users}
 
 
 # ---------- operator tooling (CLI) ----------

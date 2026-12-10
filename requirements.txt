@@ -14,3 +14,8 @@ prometheus-client==0.26.0
 PyJWT==2.15.1
 argon2-cffi==25.1.0
 email-validator==2.4.0
+# Gate 2 (2026-12-10): hosts, listings, uploads, field encryption
+GeoAlchemy2==0.21.0
+cryptography==51.0.1
+python-multipart==0.0.34
+Pillow==13.0.0

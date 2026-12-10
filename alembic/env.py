@@ -6,7 +6,9 @@ from sqlalchemy.schema import SchemaItem
 # Every model module is imported so autogenerate sees all tables.
 import app.core.audit
 import app.core.outbox
-import app.modules.identity.models  # noqa: F401
+import app.modules.host.models
+import app.modules.identity.models
+import app.modules.listing.models  # noqa: F401
 from alembic import context
 from app.core.config import get_settings
 from app.core.db import Base

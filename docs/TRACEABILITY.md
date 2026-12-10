@@ -21,10 +21,38 @@ under `tests/`; `::name` is a test function.
 | AUTH-R3 | Sensitive changes need a session and the current password | `service.py` `_check_current_password` | `test_identity_profile_and_admin.py::test_sensitive_changes_need_the_current_password_AUTH_R3`, `::test_user_can_deactivate_their_own_account_with_their_password` |
 | AUTH-R4 | Administrative actions are audited | `service.py` `suspend_user`, `reactivate_user` via `app/core/audit.py` | `test_identity_profile_and_admin.py::test_admin_suspension_is_audited_with_before_and_after_AUTH_R4`, `::test_admin_reactivation_is_audited_AUTH_R4` |
 | ADMIN-R1 | Audit log with before/after (infrastructure; the admin endpoints come in later gates) | `app/core/audit.py`, migration `0002` trigger | `integration/test_audit_log.py::test_audit_logs_are_append_only_ADMIN_R1` |
+| HOST-F1 | Become a host: HOST role added, host record NOT_SUBMITTED | `app/modules/host/service.py` `become_host`, `identity/service.py` `grant_role` | `integration/test_host_onboarding.py``::test_host_f1_driver_becomes_host_once`, `::test_host_f1_user_already_holding_host_role_gets_a_profile` |
+| HOST-F2 | Identity document upload and identity number, encrypted | `host/service.py` `add_document`, `submit_verification`; `app/core/crypto.py` | `::test_host_f2_f4_f5_submission_stores_encrypted_values_and_returns_masks`, `::test_host_r2_documents_are_private_random_named_and_owner_or_admin_only` |
+| HOST-F3 | Verified phone or email before submission | `host/service.py` `submit_verification` | `::test_host_f3_submission_requires_verified_contact_and_identity_document` |
+| HOST-F4 | Bank details encrypted, returned masked | `host/service.py` `_bank_view`, `app/core/crypto.py` `mask` | `::test_host_f2_f4_f5_submission_stores_encrypted_values_and_returns_masks`, `unit/test_crypto_storage_uploads.py` |
+| HOST-F5 | Ownership declaration required to submit | `host/service.py` `submit_verification` | `::test_host_f3_submission_requires_verified_contact_and_identity_document`, `::test_submission_validates_fields` |
+| HOST-F6 | Verification states, rejection with reason, resubmission, suspension | `host/service.py` `review_host`, `suspend_host` (D18) | `::test_host_f6_full_lifecycle_with_rejection_and_resubmission`, `::test_host_f6_every_admin_transition` (all 18 pairs), `::test_suspension_from_every_status_and_not_twice` |
+| HOST-R1 | Unverified hosts may draft but not publish | `listing/service.py` `activate` | `integration/test_listings.py``::test_host_r1_draft_host_can_create_but_not_publish`, `integration/test_gate2_end_to_end.py` |
+| HOST-R2 | Documents private, random names, owner/admin endpoints, size/type checked | `app/core/storage.py`, `app/core/uploads.py` `check_document`, `host/router.py` | `::test_host_r2_documents_are_private_random_named_and_owner_or_admin_only`, `::test_host_r2_document_type_and_size_are_validated` |
+| HOST-R3 | Sensitive change: back to PENDING, listings stay live, admin queue notified | `host/service.py` `submit_verification`, `HostStanding.listings_may_stay_live` | `::test_host_r3_sensitive_change_sends_verified_host_back_to_pending`, `integration/test_host_standing_and_listings.py``::test_host_r3_listings_stay_live_during_reverification_and_go_offline_on_rejection` |
+| HOST-R4 | Admin suspends a host; their listings go offline | `host/service.py` `suspend_host`, `listing/handlers.py`, `listing/service.py` `deactivate_all_for_host` | `integration/test_host_standing_and_listings.py``::test_host_r4_suspension_takes_every_listing_offline` |
+| LIST-F1 | Create a listing | `listing/service.py` `create_listing` | `integration/test_listings.py``::test_list_f1_create_listing_stores_every_attribute`, `::test_list_f1_invalid_fields_are_rejected` |
+| LIST-F2 | Update a listing (re-review rule D19) | `listing/service.py` `update_listing` | `::test_list_f2_operational_edits_stay_live`, `::test_list_f2_content_edits_go_back_to_moderation`, `::test_list_f2_unchanged_values_change_nothing` |
+| LIST-F3 | Photos (cleaned, at most 8) | `listing/service.py` `add_image`, `delete_image`; `app/core/uploads.py` `clean_photo` | `::test_list_f3_photos_are_cleaned_served_and_capped_at_eight`, `::test_list_f3_photo_type_and_size_are_validated`, `::test_list_f3_deleting_a_photo_removes_the_file_and_sends_back_to_review` |
+| LIST-F4 | Location from a map pin (stored as a geography point) | `listing/models.py` `location`, `listing/service.py` `_point` | `::test_list_f1_create_listing_stores_every_attribute` |
+| LIST-F5..F7 | Parking type, vehicle types, features | `listing/schemas.py`, CHECK constraints in `listing/models.py` | `::test_list_f1_invalid_fields_are_rejected`, `::test_database_constraints_back_the_validation` |
+| LIST-F8 | Hourly, daily, monthly prices (at least one) | `listing/schemas.py`, `listing/service.py` `update_listing` | `::test_list_f8_clearing_one_price_keeps_the_others`, `::test_list_f2_invalid_updates_are_rejected` |
+| LIST-F9 | Enable or disable a listing | `listing/service.py` `activate`, `deactivate` | `::test_list_f9_activate_and_deactivate_are_idempotent_and_audited`, `::test_list_f9_refused_listings_cannot_be_switched_on` |
+| LIST-R1 | Valid coordinates (`INVALID_LOCATION`) | `listing/service.py` `_check_location` | `::test_list_r1_location_must_be_on_earth`, `::test_list_r1_boundary_coordinates_are_valid` |
+| LIST-R2 | Only verified hosts publish; admin moderation; live = active + approved + host in good standing | `listing/service.py` `activate`, `moderate`, `_is_live` | `::test_list_r2_only_active_approved_listings_of_good_hosts_are_public`, `::test_list_r2_every_moderation_transition` (all 12 pairs) |
+| LIST-R3 | Inactive listings take no new bookings | `listing/service.py` `deactivate`, `_is_live` (bookings check it from Gate 4) | `::test_list_r2_only_active_approved_listings_of_good_hosts_are_public` |
+| LIST-R4 | Existing bookings honoured; `cancel_existing` option | Not implemented: needs bookings (Gate 4, D24) | - |
+| LIST-R5 | Price changes never alter confirmed bookings | Not implemented: price snapshots arrive with bookings (Gate 4, D24) | - |
+| LIST-R6 | Capacity not below booked slots (`CAPACITY_CONFLICT`) | Not implemented: needs bookings (Gate 4, D24) | - |
+| LIST-R7 | Create/update/activate/deactivate/moderate audited | `listing/service.py` `_record` | `::test_list_f1_new_listing_is_audited_and_announced`, `::test_list_f9_activate_and_deactivate_are_idempotent_and_audited`, `::test_list_r2_every_moderation_transition` |
+| ADMIN-F2 | Host verification queue and actions | `host/router.py` `/admin/hosts...` | `integration/test_host_onboarding.py``::test_admin_queue_filters_by_status_pages_and_shows_contact`, `::test_admin_host_endpoints_are_admin_only` |
+| ADMIN-F3 | Listing moderation queue and actions | `listing/router.py` `/admin/listings...` | `integration/test_listings.py``::test_moderation_queue_lists_by_status_and_is_admin_only` |
 
-Not implemented in Gate 1, by design: the risk flag raised on refresh-token reuse (the event is
+Not implemented yet, by design: the risk flag raised on refresh-token reuse (the event is
 published; the Risk module consumes it in Gate 8), email verification (no endpoint in the
-spec), and `platform_config` (later gate). Module requirements `HOST-*` onward start in Gate 2.
+spec), `platform_config` (later gate), and LIST-R4 to R6, which need bookings (Gate 4).
+Gate 2's exit criterion, host to verified to active listing end to end, is
+`integration/test_gate2_end_to_end.py::test_g2_host_verified_active_listing_flow`.
 
 ## Cross-cutting items
 
@@ -47,5 +75,10 @@ spec), and `platform_config` (later gate). Module requirements `HOST-*` onward s
 | 16.3 Unknown fields rejected on write models | `app/modules/identity/schemas.py` | `test_identity_auth.py::test_register_rejects_invalid_input[unknown-field]`, `test_identity_profile_and_admin.py::test_profile_updates_reject_unknown_fields` |
 | 16.4 Structured logs with `request_id`, latency histogram | `app/core/logging.py`, `app/core/metrics.py` | `test_request_context.py`, `test_health.py::test_metrics_record_latency_by_route_template` |
 | 0 item 6 / 18 item 12: no secrets in logs | services and messenger log ids and purposes only | `integration/test_identity_cli_and_logs.py::test_no_password_token_or_code_is_ever_logged`, `test_messaging.py::test_unreachable_smtp_is_provider_unavailable_and_logs_no_content` |
-| 18 item 12: OTP expiry/attempts, refresh-token reuse | identity service | `test_identity_otp_and_reset.py`, `test_identity_auth.py::test_reusing_a_rotated_refresh_token_revokes_the_whole_family` |
+| 18 item 12: OTP expiry/attempts, refresh-token reuse; encrypted fields absent from responses and logs | identity and host services | `test_identity_otp_and_reset.py`, `test_identity_auth.py::test_reusing_a_rotated_refresh_token_revokes_the_whole_family`, `test_host_onboarding.py::test_host_f2_f4_f5_submission_stores_encrypted_values_and_returns_masks` |
+| 7.2 Spatial indexes on `parking_spots.location` (geography and `::geometry`) | `alembic/versions/0003_hosts_and_listings.py` | `test_listings.py::test_spatial_indexes_exist_as_specified` |
+| 16.3 Field encryption (Fernet, key rotation, masked responses) | `app/core/crypto.py`, `app/core/config.py` | `unit/test_crypto_storage_uploads.py` (field encryption section), `test_host_onboarding.py::test_host_f2_f4_f5_submission_stores_encrypted_values_and_returns_masks` |
+| 16.3 / 2.3 Upload validation: type sniffing, size caps, random names | `app/core/uploads.py`, `app/core/storage.py` | `unit/test_crypto_storage_uploads.py`, `test_host_onboarding.py::test_host_r2_document_type_and_size_are_validated`, `test_listings.py::test_list_f3_photo_type_and_size_are_validated` |
+| 16.3 Request body size limits in the error envelope | `app/core/body_limit.py` | `integration/test_body_limit.py` |
+| 16.3 Object-level authorisation (hosts see only their own listings) | `listing/service.py` `_own_listing`, `host/service.py` `_own_host` | `test_listings.py::test_hosts_only_touch_their_own_listings`, `test_host_onboarding.py::test_host_r2_documents_are_private_random_named_and_owner_or_admin_only` |
 | Appendix B: PostGIS + btree_gist enabled by the first migration | `alembic/versions/0001_baseline.py` | `integration/test_migrations.py` |

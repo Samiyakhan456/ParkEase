@@ -41,6 +41,7 @@ _HTTP_STATUS_ERRORS: dict[int, tuple[str, str]] = {
     403: ("FORBIDDEN", "You do not have permission to do this."),
     404: ("NOT_FOUND", "Not found."),
     405: ("METHOD_NOT_ALLOWED", "This method is not allowed here."),
+    413: ("PAYLOAD_TOO_LARGE", "The request is too large."),
     429: ("RATE_LIMITED", "Too many requests. Try again shortly."),
 }
 INTERNAL_ERROR = ("INTERNAL_ERROR", "Something went wrong on our side. Please try again.")

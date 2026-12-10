@@ -12,7 +12,9 @@ from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.core import health
+from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import Settings, get_settings
+from app.core.crypto import FieldCipher
 from app.core.db import make_engine, make_session_factory
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, get_logger
@@ -21,10 +23,16 @@ from app.core.rate_limit import RateLimiter
 from app.core.redis import make_redis
 from app.core.request_context import RequestContextMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
+from app.core.storage import LocalStorage
+from app.modules.host.router import router as host_router
 from app.modules.identity import service as identity_service
 from app.modules.identity.router import router as identity_router
+from app.modules.listing.router import router as listing_router
 
 log = get_logger("app.main")
+
+# JSON bodies are small; upload routes set their own, larger limit.
+MAX_JSON_BODY_BYTES = 1024 * 1024
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -36,6 +44,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # The /media mount needs its directory to exist (a fresh volume may not have it yet).
+        for directory in (settings.storage_dir, settings.private_storage_dir):
+            directory.mkdir(parents=True, exist_ok=True)
         log.info("api.started", env=settings.env, version=__version__)
         yield
         engine.dispose()
@@ -56,19 +67,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.redis = redis_client
     app.state.rate_limiter = RateLimiter(redis_client, key_secret=settings.jwt_secret)
     app.state.messenger = make_messenger(settings)
+    app.state.field_cipher = FieldCipher.from_settings(settings)
+    app.state.public_storage = LocalStorage(settings.storage_dir)
+    app.state.private_storage = LocalStorage(settings.private_storage_dir)
     # Identity decides who a bearer token belongs to (core/deps.py calls this on each request).
     app.state.principal_loader = identity_service.load_principal
 
     register_error_handlers(app)
     # Added last = outermost: security headers wrap everything, including the
     # INTERNAL_ERROR responses written by the request-context middleware.
+    app.add_middleware(BodyLimitMiddleware, default_bytes=MAX_JSON_BODY_BYTES, openapi=app.openapi)
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(health.router)
     api = APIRouter(prefix="/api/v1")
     api.include_router(identity_router, tags=["identity"])
+    api.include_router(host_router, tags=["hosts"])
+    api.include_router(listing_router, tags=["listings"])
     app.include_router(api)
+
+    # Listing photos (public, random names). Verification documents live in a different
+    # directory that is never mounted (HOST-R2).
+    app.mount("/media", StaticFiles(directory=settings.storage_dir, check_dir=False), name="media")
 
     # Last, so API and operational routes match first.
     if settings.frontend_dir.is_dir():

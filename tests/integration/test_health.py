@@ -1,5 +1,6 @@
 """Operational endpoints: /healthz, /readyz (database required, Redis optional), /metrics."""
 
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -72,7 +73,12 @@ def test_metrics_require_the_token_when_one_is_set(database_url: str) -> None:
 
 
 def test_metrics_are_not_served_in_production_without_a_token(database_url: str) -> None:
-    settings = make_settings(database_url=database_url, env="production", jwt_secret="p" * 40)
+    settings = make_settings(
+        database_url=database_url,
+        env="production",
+        jwt_secret="p" * 40,
+        field_encryption_key=Fernet.generate_key().decode(),
+    )
     with TestClient(create_app(settings)) as client:
         response = client.get("/metrics")
     assert response.status_code == 404

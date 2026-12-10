@@ -1,10 +1,15 @@
 """Test data helpers. Users are inserted directly (one Argon2 hash computed per run) so tests
-that only need "a driver" or "an admin" stay fast; the registration endpoint has its own tests."""
+that only need "a driver" or "an admin" stay fast; the registration endpoint has its own tests.
+Hosts and listings go through the API, so their rules run."""
 
+import io
 import uuid
 from collections.abc import Iterable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
+from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import create_access_token
@@ -24,10 +29,13 @@ def create_user(
     email: str | None = None,
     phone: str | None = None,
     name: str = "Test User",
+    phone_verified: bool = False,
 ) -> uuid.UUID:
     user_id = uuid.uuid4()
     if email is None and phone is None:
         email = f"user-{user_id.hex[:12]}@example.com"
+    if phone_verified and phone is None:
+        phone = "+9198" + str(user_id.int)[:8]
     with session_factory() as session:
         session.add(
             User(
@@ -38,6 +46,8 @@ def create_user(
                 password_hash=_PASSWORD_HASH,
                 status=status,
                 roles=[UserRole(role=role) for role in roles],
+                phone_verified_at=datetime(2026, 12, 1, tzinfo=UTC) if phone_verified else None,
+                verification_status="VERIFIED" if phone_verified else "NOT_SUBMITTED",
             )
         )
         session.commit()
@@ -47,3 +57,145 @@ def create_user(
 def bearer(settings: Settings, user_id: uuid.UUID) -> dict[str, str]:
     token, _ = create_access_token(user_id, settings.jwt_secret, timedelta(minutes=15))
     return {"Authorization": f"Bearer {token}"}
+
+
+# ---------- files ----------
+
+
+def image_bytes(
+    fmt: str = "JPEG", size: tuple[int, int] = (64, 48), exif: Image.Exif | None = None
+) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", size, (30, 90, 200)).save(
+        buffer, fmt, **({"exif": exif.tobytes()} if exif is not None else {})
+    )
+    return buffer.getvalue()
+
+
+def pdf_bytes() -> bytes:
+    """The smallest PDF a reader accepts."""
+    return (
+        b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+        b"2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\n"
+        b"trailer<</Root 1 0 R>>\n%%EOF\n"
+    )
+
+
+# ---------- hosts and listings through the API ----------
+
+VERIFICATION_DETAILS: dict[str, Any] = {
+    "identity_number": "ABCDE1234F",
+    "bank_account": {
+        "account_holder_name": "Asha Rao",
+        "account_number": "50100012345678",
+        "ifsc": "HDFC0001234",
+    },
+    "ownership_declaration": True,
+    "ownership_declaration_text": "I own flat 4B and its two covered parking spaces.",
+}
+
+
+def upload_document(
+    client: TestClient, headers: dict[str, str], doc_type: str = "IDENTITY"
+) -> dict[str, Any]:
+    response = client.post(
+        "/api/v1/hosts/me/documents",
+        headers=headers,
+        data={"doc_type": doc_type},
+        files={"file": ("id-card.jpg", image_bytes(), "image/jpeg")},
+    )
+    assert response.status_code == 201, response.text
+    return dict(response.json())
+
+
+def submitted_host(
+    client: TestClient, settings: Settings, session_factory: sessionmaker[Session]
+) -> tuple[uuid.UUID, dict[str, str], str]:
+    """A user who registered as a host and submitted everything: (user id, headers, host id)."""
+    user_id = create_user(session_factory, phone_verified=True)
+    headers = bearer(settings, user_id)
+    host = client.post("/api/v1/hosts", headers=headers)
+    assert host.status_code == 201, host.text
+    upload_document(client, headers)
+    submitted = client.put(
+        "/api/v1/hosts/me/verification", headers=headers, json=VERIFICATION_DETAILS
+    )
+    assert submitted.status_code == 200, submitted.text
+    return user_id, headers, str(host.json()["id"])
+
+
+def review(
+    client: TestClient, admin: dict[str, str], host_id: str, action: str, **extra: str
+) -> dict[str, Any]:
+    response = client.post(
+        f"/api/v1/admin/hosts/{host_id}/verification",
+        headers=admin,
+        json={"action": action, **extra},
+    )
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def verified_host(
+    client: TestClient,
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    admin: dict[str, str],
+) -> tuple[uuid.UUID, dict[str, str], str]:
+    user_id, headers, host_id = submitted_host(client, settings, session_factory)
+    review(client, admin, host_id, "start_review")
+    review(client, admin, host_id, "verify")
+    return user_id, headers, host_id
+
+
+def listing_payload(**overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "title": "Covered spot near Bandra station",
+        "description": "Basement parking, 2 minutes from the west exit.",
+        "latitude": 19.0544,
+        "longitude": 72.8406,
+        "place_ref": "osm:way/123456",
+        "formatted_address": "Hill Road, Bandra West, Mumbai 400050",
+        "address_components": {"locality": "Bandra West", "city": "Mumbai"},
+        "price_hourly_paise": 6000,
+        "price_daily_paise": 40000,
+        "parking_type": "COVERED",
+        "supported_vehicle_types": ["CAR", "SUV"],
+        "features": ["CCTV", "GATED_ACCESS"],
+        "capacity": 2,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def create_listing(client: TestClient, headers: dict[str, str], **overrides: Any) -> dict[str, Any]:
+    response = client.post("/api/v1/listings", headers=headers, json=listing_payload(**overrides))
+    assert response.status_code == 201, response.text
+    return dict(response.json())
+
+
+def moderate(
+    client: TestClient, admin: dict[str, str], listing_id: str, action: str, **extra: str
+) -> dict[str, Any]:
+    response = client.post(
+        f"/api/v1/admin/listings/{listing_id}/moderate",
+        headers=admin,
+        json={"action": action, **extra},
+    )
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def live_listing(
+    client: TestClient,
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    admin: dict[str, str],
+) -> tuple[dict[str, str], str, dict[str, Any]]:
+    """A verified host's approved, switched-on listing: (host headers, host id, listing)."""
+    _, headers, host_id = verified_host(client, settings, session_factory, admin)
+    listing = create_listing(client, headers)
+    moderate(client, admin, listing["id"], "verify")
+    activated = client.post(f"/api/v1/listings/{listing['id']}/activate", headers=headers)
+    assert activated.status_code == 200, activated.text
+    return headers, host_id, dict(activated.json())

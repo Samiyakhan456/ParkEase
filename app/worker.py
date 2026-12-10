@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import make_engine, make_session_factory
 from app.core.logging import configure_logging, get_logger
 from app.core.outbox import HandlerRegistry, OutboxDispatcher
+from app.modules.listing import handlers as listing_handlers
 
 log = get_logger("app.worker")
 
@@ -20,7 +21,9 @@ log = get_logger("app.worker")
 def build_registry() -> HandlerRegistry:
     """Event handlers by topic. Modules register theirs here as they arrive (Notification,
     Risk, ...); events nobody handles yet are marked done."""
-    return HandlerRegistry()
+    registry = HandlerRegistry()
+    listing_handlers.register(registry)
+    return registry
 
 
 def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | None = None) -> None:

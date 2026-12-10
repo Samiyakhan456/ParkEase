@@ -17,9 +17,11 @@ from sqlalchemy.orm import Session
 from app.core.audit import RequestMeta
 from app.core.auth import Capability, Principal, read_access_token, unauthenticated
 from app.core.config import Settings
+from app.core.crypto import FieldCipher
 from app.core.errors import AppError
 from app.core.messaging import Messenger
 from app.core.rate_limit import RateLimiter
+from app.core.storage import FileStorage
 
 
 class PrincipalLoader(Protocol):
@@ -56,11 +58,28 @@ def get_messenger(request: Request) -> Messenger:
     return cast(Messenger, request.app.state.messenger)
 
 
+def get_field_cipher(request: Request) -> FieldCipher:
+    return cast(FieldCipher, request.app.state.field_cipher)
+
+
+def get_public_storage(request: Request) -> FileStorage:
+    """Served at /media: listing photos."""
+    return cast(FileStorage, request.app.state.public_storage)
+
+
+def get_private_storage(request: Request) -> FileStorage:
+    """Never served statically: verification documents (HOST-R2)."""
+    return cast(FileStorage, request.app.state.private_storage)
+
+
 SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 MetaDep = Annotated[RequestMeta, Depends(get_request_meta)]
 RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
 MessengerDep = Annotated[Messenger, Depends(get_messenger)]
+FieldCipherDep = Annotated[FieldCipher, Depends(get_field_cipher)]
+PublicStorageDep = Annotated[FileStorage, Depends(get_public_storage)]
+PrivateStorageDep = Annotated[FileStorage, Depends(get_private_storage)]
 
 _bearer = HTTPBearer(auto_error=False, description="Access token from /api/v1/auth/login")
 

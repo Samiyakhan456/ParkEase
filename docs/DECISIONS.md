@@ -173,6 +173,103 @@ reason (spec section 0, item 4). Newest at the bottom of each section.
   `make services` and the CI services so email/SMS delivery is tested for real. Request
   handlers are tested with a message recorder in place of SMTP.
 
+### D17. Gate 2 scope: modules, permissions and extra endpoints (Gate 2)
+- **Modules:** `host` owns `hosts` and `host_documents`; `listing` owns `parking_spots` and
+  `parking_spot_images`. Becoming a host adds the HOST role through
+  `identity.service.grant_role`, inside the host module's transaction. Listing asks the host
+  module about a host's standing through `host.service`; the host module never calls listing.
+- **Permission matrix row "Create/edit own listings ... HOST (verified)":** read together with
+  HOST-R1, which allows drafts. Any host may create and edit draft listings; switching a
+  listing on needs a VERIFIED host (`403 HOST_NOT_VERIFIED`).
+- **Listings follow their host:** when a host is suspended or rejected, or their account is
+  suspended or closed, the worker switches all their listings off (outbox handlers in
+  `listing/handlers.py`; each change is audited with no actor). After a host suspension or
+  rejection the listings are hidden at once, because public reads check the host's standing;
+  after an account suspension or closure they go when the worker runs (a few seconds).
+  Reinstating a host or account does not switch listings back on: the host does that.
+- **Endpoints the spec does not list:** `GET /admin/hosts/{id}`,
+  `GET /hosts/me/documents/{id}`, `GET /admin/hosts/{id}/documents/{id}` (HOST-R2 says
+  documents are served only through authorised endpoints) and `GET /admin/listings?status=`
+  (the moderation queue ADMIN-F3 needs). Admins cannot review their own host profile or
+  moderate their own listings.
+
+### D18. Host verification details (Gate 2)
+- **Submission:** `PUT /hosts/me/verification` carries all details (identity number, bank
+  account, ownership declaration) and submits them. It needs a verified phone or email and at
+  least one IDENTITY document; otherwise `409 VERIFICATION_INCOMPLETE` lists what is missing.
+  An admin cannot verify an incomplete profile either.
+- **States:** start_review from PENDING (or SUSPENDED, to lift a suspension); verify and
+  reject only from UNDER_REVIEW; suspend from any state but SUSPENDED. Rejection and suspension
+  clear `verified_at`. Resubmitting unchanged details while PENDING, UNDER_REVIEW or VERIFIED
+  changes nothing.
+- **HOST-R3:** a verified host who changes the identity number, bank account or ownership
+  declaration goes back to PENDING (audited with the names of the changed fields, never the
+  values). Their live listings stay live while they are re-verified, but they cannot switch on
+  more until verified again.
+- **Formats:** identity number 6-20 letters or digits (spaces and dashes removed, uppercased);
+  bank account number 9-18 digits; IFSC `AAAA0XXXXXX`; account holder name. The bank details
+  are stored as one encrypted JSON value; responses show the holder name, the IFSC and
+  `XXXX` plus the last four digits.
+- **`rejection_reason`** holds the reason for the latest REJECTED or SUSPENDED status (the spec
+  schema has one column for it). Admin reads of identity documents are audited.
+
+### D19. Listing moderation (Gate 2, owner's choice for re-review)
+- **Live** means: switched on by the host, approved by an admin (`verification_status =
+  VERIFIED`) and the host in good standing (verified, or re-verifying after a change).
+- **Re-review (owner's choice, "content edits only"):** after approval, changing the title,
+  description, location, address or photos sends a listing back to PENDING, hidden until an
+  admin approves it again. Price, capacity, parking type, vehicle types and features change
+  live. Editing a rejected listing resubmits it.
+- **Moderation transitions:** verify from PENDING, REJECTED or SUSPENDED; reject from PENDING;
+  suspend from anything but SUSPENDED. Suspension also switches the listing off. Reject and
+  suspend need a reason.
+- **Schema addition:** `parking_spots.moderation_reason` (not in spec 7.2) shows the host why a
+  listing was rejected or suspended.
+
+### D20. Uploads and storage (Gate 2, owner's choice for photo cleaning)
+- **Type from content:** the first bytes decide the type (JPEG, PNG, WebP, PDF); the file name
+  and the client's Content-Type are ignored. Images must also decode with Pillow, and images
+  over 40 megapixels are refused (decompression bombs).
+- **Photos (owner's choice, Pillow added):** re-encoded with orientation applied and all
+  metadata (EXIF GPS, camera, time) dropped; the long edge is capped at 2560 px. Verification
+  documents are checked but kept byte-for-byte, so admins see exactly what was uploaded.
+- **Storage:** random 128-bit file names, written atomically. Photos live under STORAGE_DIR and
+  are served at `/media`; documents live under PRIVATE_STORAGE_DIR, which is never mounted,
+  and are downloaded only through the owner and admin endpoints (`Cache-Control: private,
+  no-store`, as attachments). A failed database commit deletes the file just written.
+- **Body size limits:** every request body is capped at 1 MB; the upload routes declare their
+  own cap (file limit plus 64 KB of form framing) and publish it in the OpenAPI document as
+  `x-max-body-bytes`. Our own middleware enforces both, because FastAPI's built-in
+  `max_body_size` answered some oversized uploads in plain text and logged them as server
+  errors.
+
+### D21. Upload rate limits (Gate 2)
+| Endpoint | Limit |
+|---|---|
+| verification document upload | 30 per hour per user |
+| listing photo upload | 60 per hour per user |
+
+### D22. Field encryption (Gate 2)
+- **Decision:** Fernet (`cryptography`) with keys from FIELD_ENCRYPTION_KEY, comma-separated
+  and newest first (MultiFernet): old rows stay readable while a key is rotated. Production
+  refuses a missing key or the development key; development and tests use a fixed development
+  key when none is set. A value that no key can decrypt fails closed with a 500 and an error
+  log, never with wrong data.
+- **Never exposed:** plain values exist only inside the host service. Responses carry masks,
+  audit rows carry field names, and logs carry neither (tested).
+
+### D23. New error codes (Gate 2)
+`VERIFICATION_INCOMPLETE` (409, `details.missing`), `DOCUMENT_LIMIT_REACHED` (409, 20 per
+host), `IMAGE_LIMIT_REACHED` (409, 8 per listing), `UNSUPPORTED_FILE_TYPE` (415,
+`details.allowed`) and `PAYLOAD_TOO_LARGE` (413, `details.max_bytes`). The spec's
+`HOST_NOT_VERIFIED`, `INVALID_LOCATION` and `INVALID_TRANSITION` are used as listed.
+
+### D24. Listing rules that wait for bookings (Gate 2)
+LIST-R4 (the host's `cancel_existing` option on deactivation), LIST-R5 (price snapshots) and
+LIST-R6 (capacity against booked slots) need bookings, which arrive in Gate 4. Until then,
+deactivation takes no options, and price or capacity changes need no checks because nothing
+is booked.
+
 ## Frontend (landing page, decided with the owner before the backend)
 
 ### F1. Visual design departs from spec 15.2/15.3

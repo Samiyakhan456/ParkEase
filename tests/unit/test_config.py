@@ -1,10 +1,12 @@
 """Settings come from the environment, with safe defaults."""
 
 import pytest
+from cryptography.fernet import Fernet
 
 from app.core.config import DEVELOPMENT_JWT_SECRET, Settings
 
 STRONG_SECRET = "s3cret-" * 6
+FIELD_KEY = Fernet.generate_key().decode()
 
 
 def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -13,12 +15,16 @@ def test_settings_read_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("REDIS_URL", "")
     monkeypatch.setenv("JWT_SECRET", STRONG_SECRET)
     monkeypatch.setenv("JWT_ACCESS_MINUTES", "5")
+    monkeypatch.setenv("FIELD_ENCRYPTION_KEY", FIELD_KEY)
+    monkeypatch.setenv("STORAGE_DIR", "/srv/media")
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     assert settings.is_production
     assert settings.database_url.endswith("@db:5432/x")
     assert settings.redis_url == ""
     assert settings.jwt_secret == STRONG_SECRET
     assert settings.jwt_access_minutes == 5
+    assert settings.field_encryption_keys == [FIELD_KEY]
+    assert str(settings.storage_dir) == "/srv/media"
 
 
 def test_unknown_log_level_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
