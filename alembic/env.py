@@ -6,6 +6,7 @@ from sqlalchemy.schema import SchemaItem
 # Every model module is imported so autogenerate sees all tables.
 import app.core.audit
 import app.core.outbox
+import app.modules.geo.models
 import app.modules.host.models
 import app.modules.identity.models
 import app.modules.listing.models  # noqa: F401

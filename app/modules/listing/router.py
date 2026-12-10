@@ -11,10 +11,10 @@ from app.core.body_limit import max_body
 from app.core.deps import (
     AdminDep,
     MetaDep,
+    OptionalPrincipalDep,
     PublicStorageDep,
     RateLimiterDep,
     SessionDep,
-    optional_principal,
     require,
 )
 from app.core.rate_limit import Rule
@@ -37,7 +37,6 @@ PHOTO_UPLOAD_PER_USER = Rule("listing_photo_upload_user", 60, 3600)
 _MULTIPART_ALLOWANCE = 64 * 1024
 
 ListingsDep = Annotated[Principal, Depends(require(Capability.MANAGE_OWN_LISTINGS))]
-OptionalPrincipalDep = Annotated[Principal | None, Depends(optional_principal)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=10_000)]
 

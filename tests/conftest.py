@@ -71,6 +71,7 @@ def make_settings(**overrides: object) -> Settings:
         "public_base_url": "http://parkease.test",
         "storage_dir": _SHARED_STORAGE / "uploads",
         "private_storage_dir": _SHARED_STORAGE / "private",
+        "geocoder": "none",  # tests never call OpenStreetMap; they install a fake
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]

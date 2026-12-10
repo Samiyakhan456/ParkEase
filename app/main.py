@@ -19,11 +19,15 @@ from app.core.db import make_engine, make_session_factory
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, get_logger
 from app.core.messaging import make_messenger
+from app.core.public_config import router as public_config_router
 from app.core.rate_limit import RateLimiter
 from app.core.redis import make_redis
 from app.core.request_context import RequestContextMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.storage import LocalStorage
+from app.modules.geo.cache import GeoCache
+from app.modules.geo.geocoding import make_geocoder
+from app.modules.geo.router import router as geo_router
 from app.modules.host.router import router as host_router
 from app.modules.identity import service as identity_service
 from app.modules.identity.router import router as identity_router
@@ -70,6 +74,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.field_cipher = FieldCipher.from_settings(settings)
     app.state.public_storage = LocalStorage(settings.storage_dir)
     app.state.private_storage = LocalStorage(settings.private_storage_dir)
+    app.state.geo_cache = GeoCache(
+        redis_client, nearby_ttl_seconds=settings.nearby_cache_ttl_seconds
+    )
+    app.state.geocoder = make_geocoder(settings)
     # Identity decides who a bearer token belongs to (core/deps.py calls this on each request).
     app.state.principal_loader = identity_service.load_principal
 
@@ -85,6 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(identity_router, tags=["identity"])
     api.include_router(host_router, tags=["hosts"])
     api.include_router(listing_router, tags=["listings"])
+    api.include_router(geo_router, tags=["search"])
+    api.include_router(public_config_router)
     app.include_router(api)
 
     # Listing photos (public, random names). Verification documents live in a different

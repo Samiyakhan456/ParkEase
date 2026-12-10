@@ -1,5 +1,6 @@
 """The static frontend is served at / with security headers (spec 15.1, 16.3)."""
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -38,3 +39,32 @@ def test_swagger_ui_gets_its_own_policy_and_loads(client: TestClient) -> None:
     assert response.status_code == 200
     assert "cdn.jsdelivr.net" in response.headers["Content-Security-Policy"]
     assert client.get("/openapi.json").json()["info"]["title"] == "ParkEase API"
+
+
+@pytest.mark.parametrize(
+    ("path", "content_type"),
+    [
+        ("/search.html", "text/html"),
+        ("/listing.html", "text/html"),
+        ("/js/pages/search.js", "text/javascript"),
+        ("/vendor/leaflet/leaflet.js", "text/javascript"),
+        ("/vendor/leaflet/leaflet.css", "text/css"),
+        ("/vendor/leaflet/images/marker-icon.png", "image/png"),
+        ("/vendor/markercluster/leaflet.markercluster.js", "text/javascript"),
+    ],
+)
+def test_app_pages_and_map_library_are_served(
+    client: TestClient, path: str, content_type: str
+) -> None:
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["content-type"].split(";")[0] in {
+        content_type,
+        "application/javascript" if content_type == "text/javascript" else content_type,
+    }
+
+
+def test_the_policy_lets_the_map_load_openstreetmap_tiles(client: TestClient) -> None:
+    csp = client.get("/search.html").headers["Content-Security-Policy"]
+    assert "https://tile.openstreetmap.org" in csp
+    assert "connect-src 'self'" in csp  # place search goes through our own API

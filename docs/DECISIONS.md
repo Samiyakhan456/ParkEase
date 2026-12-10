@@ -270,7 +270,108 @@ LIST-R6 (capacity against booked slots) need bookings, which arrive in Gate 4. U
 deactivation takes no options, and price or capacity changes need no checks because nothing
 is booked.
 
-## Frontend (landing page, decided with the owner before the backend)
+### D25. Search parameters and results (Gate 3)
+- **Who is shown:** live listings only (D19), checked in the query itself: switched on,
+  approved, and the host not suspended, rejected, or under review without ever having been
+  verified.
+- **Price parameters are `min_price_paise` and `max_price_paise`** (the spec says `min_price`
+  and `max_price`), following the project rule that money is integer paise everywhere.
+- **Which rate:** with `booking_type`, only listings offering that booking type are returned
+  and the price filter and price sort use its rate. Without it, the price filter and sort use
+  the hourly rate; listings with no hourly rate still appear (sorted last by price) unless a
+  price filter is set, which they cannot match. `rate_paise` in each result is that rate.
+- **Filters:** `parking_type` and `features` may be repeated; a listing must have one of the
+  types and all of the features (GEO-F8). Price sort is rate, then distance, then id, so pages
+  never overlap.
+- **Limits (settings):** radius 1 km by default, at most 20 km; a box at most 1 degree on each
+  side and never across the antimeridian; `limit` 1-100 (default 20); `offset` up to 10,000.
+  Bbox distances are measured from the box centre, which is the response's `origin`.
+- **Unknown parameters are refused** with `VALIDATION_ERROR`, so `start` and `end` (GEO-F10,
+  availability) give an error until bookings exist in Gate 4 rather than being silently
+  ignored.
+
+### D26. Search cache (GEO-R1, Gate 3)
+- **What is cached:** for nearby searches, the ids of candidate listings in a circle around the
+  searcher's geohash-6 cell (radius + the cell's corner distance, plus a margin), filtered only
+  by attributes that change through listing edits (type, vehicles, features, offering the
+  booking type), whatever their live status. Key: `nearby:{geohash6}:{sha1 of radius and
+  those filters}`, TTL `NEARBY_CACHE_TTL_SECONDS` (60 s; 30-120 allowed).
+- **Correctness never depends on it:** every hit is re-run against the database with the
+  candidates as an extra condition, so live status, prices and distances are always current.
+- **Invalidation:** each entry is signed with the version counters of the geohash-5 cells its
+  circle touches (`nearby:ver:{geohash5}`). Listing created, updated, activated, deactivated or
+  moderated events bump the listing's cell through the outbox worker; a bumped cell makes
+  every entry touching it a miss. Staleness is therefore limited to a listing that newly
+  matches being missing until the worker handles its event (normally under a second, never
+  longer than the TTL). Booking-driven invalidation (free slots) arrives with availability in
+  Gate 4.
+- **Not cached:** bbox searches (viewports rarely repeat), circles touching more than 400
+  cells or holding more than 2,000 candidates, and circles across the antimeridian.
+- **Without Redis** search goes straight to the database; after a Redis error it waits 30 s
+  before trying Redis again. `parkease_cache_lookups_total{cache,result}` counts hits, misses,
+  bypasses and skips.
+
+### D27. Search events (GEO-R2, Gate 3)
+One `search_events` row per search, written in the search's transaction: only for the first
+page (`offset=0`), so paging through results does not count as more searches. The origin is
+rounded to 3 decimals (about 110 m) so precise locations are not stored. `X-Search-Session`
+is kept only if it is 8-64 letters, digits, `-` or `_` (the frontend sends a random id per
+browser tab); anything else is stored as null. `filters` holds the kind of search, the
+filters actually used and, for bbox searches, the box.
+
+### D28. Search rate limits (Gate 3)
+| Endpoint | Limit |
+|---|---|
+| `GET /search/nearby`, `GET /search/bbox` | 120 per minute per IP (`SEARCH_REQUESTS_PER_MINUTE`) |
+| `GET /search/places` | 30 per minute per IP |
+| Lookups sent to Nominatim (cache misses) | 1 per second for the whole app (Nominatim's usage policy); per process if Redis is down |
+
+### D29. Place search (Gate 3, owner's choice "OpenStreetMap lookup")
+- **Endpoint (not in the spec):** `GET /api/v1/search/places?q=&lat=&lng=` turns a typed
+  area, landmark or pincode into up to 5 places. The browser never calls a third party; our
+  server asks Nominatim (spec 15.1 allows it for address search) behind a `Geocoder`
+  interface, so it can be swapped and is faked in tests.
+- **Nominatim usage policy:** India only (`countrycodes=in`), a descriptive User-Agent
+  (`GEOCODER_USER_AGENT`), at most 1 request per second (D28), results cached for 24 hours,
+  no autocomplete (the page looks up only on submit). Six-digit pincodes use the structured
+  `postalcode` query. Results near the map centre rank first.
+- **Privacy:** the typed text is never logged (only its length and the result count).
+- **Switching it off:** `GEOCODER=none` (the tests' default); the endpoint then answers 503
+  `PROVIDER_UNAVAILABLE` and the page explains how to search without it.
+
+### D30. Public client configuration (Gate 3)
+`GET /api/v1/config/public` (spec 14.3) returns the currency, the map's starting centre and
+zoom (`MAP_CENTER_LAT`, `MAP_CENTER_LNG`, `MAP_ZOOM`, Mumbai by default), the search limits
+and whether place search is on. The penalty policy text and booking limits join it in the
+gates that build them.
+
+### D31. Seed data (spec 21.1, Gate 3)
+- `make seed` adds 20 verified hosts and 10,000 listings around `SEED_CENTER_LAT/LNG`. Around
+  Mumbai (the default) the listings cluster on 38 real neighbourhoods; elsewhere on 30 random
+  areas within about 12 km. Titles, addresses, descriptions and hosts are synthetic.
+- **Mix:** open 45%, covered 35%, underground 20%; vehicle mixes, features by type, prices in
+  Rs 5 steps scaled by neighbourhood (Rs 10-200 an hour), some daily- or monthly-only
+  listings, capacities from 1 to 120; about 95% live, the rest pending, switched off or
+  rejected.
+- **Idempotent and deterministic:** a fixed random seed and name-based ids; a second run
+  inserts nothing. Listings are bulk-inserted without audit rows or outbox events (no person
+  did anything); the seed bumps the search cache cells itself.
+- **Seed accounts cannot sign in:** `seed-host-NN@seed.parkease.invalid` with a password hash
+  of a random value nobody knows; their identity and bank details are fake and encrypted like
+  real ones.
+- **On land:** each neighbourhood's area (out to 2.1 times its spread) was sampled against the
+  water colour of OpenStreetMap's standard map, and centres were moved inland until no sample
+  was water. Checking all generated listings the same way, about 0.3% sit on small ponds or
+  pools inside neighbourhoods; none are in the sea, creeks, rivers or lakes.
+- Drivers, bookings, reviews and the demo gate join the seed in the gates that build them.
+
+### D32. Search benchmark (Gate 3 exit criterion)
+`make bench` (`scripts/bench_search.py`) measures search latency over HTTP against the seeded
+stack. It needs the per-IP limit raised (`SEARCH_REQUESTS_PER_MINUTE=100000 make up`), since
+one client sends thousands of searches a minute. Results are in the README. The full load test
+with Locust (spec 16.1) is part of Gate 8.
+
+## Frontend (decided with the owner)
 
 ### F1. Visual design departs from spec 15.2/15.3
 The owner treats their reference images and choices as the source of truth over the spec's
@@ -289,5 +390,25 @@ design section. The landing page therefore uses:
 - a **footer** without social icons (there are no ParkEase accounts yet) whose links point at
   planned pages: about.html, faq.html, contact.html, terms.html, privacy.html, fees.html.
 
-Still open: spec item 3, the map-pin booking widget, has no place on the page yet; whether the
-app pages (search, listing, ...) follow the landing page's light theme is decided at Gate 3.
+Still open: spec item 3, the map-pin booking widget, has no place on the page yet.
+
+### F2. App pages follow the landing theme (owner's choices at Gate 3)
+- **Theme ("Landing theme"):** search and listing pages use the landing page's light
+  background, navy text, deep sky blue (#0b5cad) buttons, Exo 2, header and footer. Map price
+  pins are blue instead of lime; the hovered or selected pin turns navy instead of slate.
+- **Listings without photos ("Your line art"):** the landing page's navy line drawing of the
+  listing's kind of space (open, covered, underground), with the blue car parked in it.
+- **Map library ("Yes, download them"):** Leaflet 1.9.4 and Leaflet.markercluster 1.5.3,
+  downloaded from the npm registry and checked against its sha512 values; only the built files
+  and licences are kept in `frontend/vendor/`, with their SHA-256 hashes in
+  `frontend/vendor/README.md` (checked by a test).
+- **Shared header and footer:** `js/layout.js` adds them to the app pages; the landing page
+  keeps its own copy in `index.html`.
+- **What waits:** the start/end filters and the "Reserve and pay" panel come with bookings in
+  Gate 4 (the listing page says "Online booking is coming soon"); reviews and ratings come in
+  Gate 8 (cards show a rating only once a listing has reviews).
+- **Search page details:** the page URL keeps the place and filters, so a search can be
+  reloaded or shared, but a position from "Use my location" is never written to the URL.
+  Pins show the bare price for the usual unit (per hour, or the chosen booking type) and name
+  the unit otherwise ("Rs 530/day"). "Covered" is not repeated as a feature tag on covered
+  and underground spaces.

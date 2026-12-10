@@ -10,7 +10,8 @@
 htmlcov
 docs
 tests
-scripts
+# Frontend asset tools; scripts/seed.py ships in the image for `make seed`.
+scripts/hero
 sky
 *.jpg
 *.png

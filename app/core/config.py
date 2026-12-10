@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -60,6 +60,28 @@ class Settings(BaseSettings):
     storage_dir: Path = Path("/data/uploads")
     private_storage_dir: Path = Path("/data/private")
 
+    # Search (spec 2.3, 8.4). Radii in metres; bounding boxes in degrees per side.
+    search_default_radius_m: int = Field(1000, ge=50)
+    search_max_radius_m: int = Field(20_000, ge=50)
+    search_max_bbox_degrees: float = Field(1.0, gt=0, le=10)
+    nearby_cache_ttl_seconds: int = Field(60, ge=30, le=120)
+    # Per client IP (DECISIONS D27). Raise it for load tests run from one machine.
+    search_requests_per_minute: int = Field(120, ge=1)
+    # Where the map opens (GET /api/v1/config/public).
+    map_center_lat: float = Field(19.0760, ge=-90, le=90)
+    map_center_lng: float = Field(72.8777, ge=-180, le=180)
+    map_zoom: int = Field(13, ge=3, le=18)
+    # Where `make seed` places its listings (spec 21.1; Appendix A).
+    seed_center_lat: float = Field(19.0760, ge=-90, le=90)
+    seed_center_lng: float = Field(72.8777, ge=-180, le=180)
+
+    # Place search (DECISIONS D28): OpenStreetMap Nominatim behind an interface, or "none".
+    # Nominatim's usage policy asks for an identifying User-Agent; add a contact in production.
+    geocoder: Literal["nominatim", "none"] = "nominatim"
+    nominatim_url: str = "https://nominatim.openstreetmap.org"
+    geocoder_user_agent: str = "ParkEase/0.3 (development build)"
+    geocoder_country_codes: str = "in"
+
     @model_validator(mode="after")
     def _check_secrets(self) -> Self:
         if self.env == "production":
@@ -86,6 +108,8 @@ class Settings(BaseSettings):
             )
         if self.is_production and DEVELOPMENT_FIELD_ENCRYPTION_KEY in keys:
             raise ValueError("FIELD_ENCRYPTION_KEY must not be the development key in production")
+        if self.search_default_radius_m > self.search_max_radius_m:
+            raise ValueError("SEARCH_DEFAULT_RADIUS_M must not exceed SEARCH_MAX_RADIUS_M")
         return self
 
     @property

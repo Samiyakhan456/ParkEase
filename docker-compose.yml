@@ -48,6 +48,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       SMTP_HOST: mailpit
       PUBLIC_BASE_URL: http://localhost:${API_PORT:-8000}
+      # Raise for `make bench`: one client sends thousands of searches a minute.
+      SEARCH_REQUESTS_PER_MINUTE: ${SEARCH_REQUESTS_PER_MINUTE:-120}
     command: >
       sh -c "alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app"
@@ -58,6 +60,7 @@ services:
       - ./app:/srv/app
       - ./alembic:/srv/alembic
       - ./frontend:/srv/frontend
+      - ./scripts/seed.py:/srv/scripts/seed.py:ro
       - uploads:/data
     depends_on:
       db:

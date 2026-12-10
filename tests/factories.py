@@ -1,21 +1,26 @@
 """Test data helpers. Users are inserted directly (one Argon2 hash computed per run) so tests
 that only need "a driver" or "an admin" stay fast; the registration endpoint has its own tests.
-Hosts and listings go through the API, so their rules run."""
+Hosts and listings go through the API where their rules are under test; search tests insert
+many of them directly (`insert_host`, `insert_listing`)."""
 
 import io
+import math
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi.testclient import TestClient
+from geoalchemy2 import WKTElement
 from PIL import Image
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import create_access_token
 from app.core.config import Settings
+from app.modules.host.models import Host
 from app.modules.identity.models import User, UserRole
 from app.modules.identity.passwords import hash_password
+from app.modules.listing.models import ParkingSpot, ParkingSpotImage
 
 PASSWORD = "correct-horse-battery-staple"  # test-only value
 _PASSWORD_HASH = hash_password(PASSWORD)
@@ -57,6 +62,79 @@ def create_user(
 def bearer(settings: Settings, user_id: uuid.UUID) -> dict[str, str]:
     token, _ = create_access_token(user_id, settings.jwt_secret, timedelta(minutes=15))
     return {"Authorization": f"Bearer {token}"}
+
+
+# ---------- direct inserts for search tests ----------
+
+METRES_PER_DEGREE_LATITUDE = 110_650.0  # near 19 degrees north (Mumbai)
+
+
+def offset(latitude: float, longitude: float, north_m: float, east_m: float) -> tuple[float, float]:
+    """A point about `north_m` north and `east_m` east of the given one (good to ~0.5%)."""
+    lat = latitude + north_m / METRES_PER_DEGREE_LATITUDE
+    lng = longitude + east_m / (111_320.0 * math.cos(math.radians(latitude)))
+    return lat, lng
+
+
+def insert_host(
+    session_factory: sessionmaker[Session],
+    *,
+    status: str = "VERIFIED",
+    previously_verified: bool | None = None,
+) -> uuid.UUID:
+    """A host profile in any state. `previously_verified` defaults to True for VERIFIED."""
+    user_id = create_user(session_factory, roles=("DRIVER", "HOST"))
+    verified = status == "VERIFIED" if previously_verified is None else previously_verified
+    host_id = uuid.uuid4()
+    with session_factory() as session:
+        session.add(
+            Host(
+                id=host_id,
+                user_id=user_id,
+                verification_status=status,
+                verified_at=datetime(2026, 12, 1, tzinfo=UTC) if verified else None,
+            )
+        )
+        session.commit()
+    return host_id
+
+
+def insert_listing(
+    session_factory: sessionmaker[Session],
+    host_id: uuid.UUID,
+    latitude: float,
+    longitude: float,
+    *,
+    photos: int = 0,
+    **attributes: Any,
+) -> uuid.UUID:
+    """A listing, live by default (switched on and approved)."""
+    values: dict[str, Any] = {
+        "title": "Test space",
+        "price_hourly_paise": 5000,
+        "parking_type": "OPEN",
+        "supported_vehicle_types": ["CAR"],
+        "features": [],
+        "capacity": 1,
+        "is_active": True,
+        "verification_status": "VERIFIED",
+    }
+    values.update(attributes)
+    listing_id = uuid.uuid4()
+    with session_factory() as session:
+        spot = ParkingSpot(
+            id=listing_id,
+            host_id=host_id,
+            location=WKTElement(f"SRID=4326;POINT({longitude} {latitude})", extended=True),
+            **values,
+        )
+        spot.images = [
+            ParkingSpotImage(storage_path=f"listings/{uuid.uuid4().hex}.jpg", position=position)
+            for position in range(photos)
+        ]
+        session.add(spot)
+        session.commit()
+    return listing_id
 
 
 # ---------- files ----------

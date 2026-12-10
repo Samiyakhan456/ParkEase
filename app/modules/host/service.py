@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import audit, clock, outbox
@@ -648,3 +648,21 @@ def get_standings(session: Session, host_ids: set[uuid.UUID]) -> dict[uuid.UUID,
         return {}
     hosts = session.execute(select(Host).where(Host.id.in_(host_ids))).scalars()
     return {host.id: _standing(host) for host in hosts}
+
+
+def host_ids_hiding_listings(session: Session) -> set[uuid.UUID]:
+    """Hosts whose switched-on listings must not be shown: the opposite of
+    `HostStanding.listings_may_stay_live`, without hosts who never submitted their details
+    (they cannot have switched a listing on). Search excludes these hosts (spec 8.4)."""
+    rows = session.execute(
+        select(Host.id).where(
+            or_(
+                Host.verification_status.in_(("SUSPENDED", "REJECTED")),
+                and_(
+                    Host.verification_status.in_(("PENDING", "UNDER_REVIEW")),
+                    Host.verified_at.is_(None),
+                ),
+            )
+        )
+    ).scalars()
+    return set(rows)

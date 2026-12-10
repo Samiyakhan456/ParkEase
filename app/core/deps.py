@@ -97,8 +97,11 @@ def optional_principal(
     return loader(session, user_id)
 
 
+OptionalPrincipalDep = Annotated[Principal | None, Depends(optional_principal)]
+
+
 def current_principal(
-    principal: Annotated[Principal | None, Depends(optional_principal)],
+    principal: OptionalPrincipalDep,
 ) -> Principal:
     if principal is None:
         raise unauthenticated()

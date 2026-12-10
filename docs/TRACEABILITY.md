@@ -47,12 +47,30 @@ under `tests/`; `::name` is a test function.
 | LIST-R7 | Create/update/activate/deactivate/moderate audited | `listing/service.py` `_record` | `::test_list_f1_new_listing_is_audited_and_announced`, `::test_list_f9_activate_and_deactivate_are_idempotent_and_audited`, `::test_list_r2_every_moderation_transition` |
 | ADMIN-F2 | Host verification queue and actions | `host/router.py` `/admin/hosts...` | `integration/test_host_onboarding.py``::test_admin_queue_filters_by_status_pages_and_shows_contact`, `::test_admin_host_endpoints_are_admin_only` |
 | ADMIN-F3 | Listing moderation queue and actions | `listing/router.py` `/admin/listings...` | `integration/test_listings.py``::test_moderation_queue_lists_by_status_and_is_admin_only` |
+| GEO-F1 | Current-location discovery | `frontend/js/pages/search.js` (Use my location → `/search/nearby`) | Checked in the browser (F2); the endpoint: `integration/test_geo_search.py::test_geo_f3_radius_includes_exactly_the_listings_within_it` |
+| GEO-F2 | Search by map viewport | `search.js` "Search this area" → `/search/bbox` | Checked in the browser; the endpoint: `::test_geo_f4_box_includes_exactly_the_listings_inside` |
+| GEO-F3 | Radius search (`ST_DWithin` on geography) | `listing/service.py` `find_live_spots`, `geo/service.py` `search_nearby`, `geo/router.py` `GET /search/nearby` | `::test_geo_f3_radius_includes_exactly_the_listings_within_it`, `::test_geo_distances_match_known_landmarks`, `::test_nearby_rejects_bad_parameters`, `::test_search_queries_use_the_spatial_indexes` |
+| GEO-F4 | Bounding-box search (`::geometry && ST_MakeEnvelope`) | `listing/service.py` `find_live_spots`, `geo/service.py` `search_bbox`, `GET /search/bbox` | `::test_geo_f4_box_includes_exactly_the_listings_inside`, `::test_bbox_rejects_bad_boxes`, `::test_search_queries_use_the_spatial_indexes` |
+| GEO-F5 | Map pin clustering (client side) | `frontend/js/map.js` `clusterGroup` (Leaflet.markercluster), `search.js` `renderMarkers` | Checked in the browser; vendored files: `unit/test_frontend_files.py::test_vendored_files_match_their_recorded_hashes` |
+| GEO-F6 | Price filter against the booking type's rate | `listing/service.py` `_filter_conditions` (D25) | `::test_geo_f6_price_filter_uses_the_booking_types_rate` |
+| GEO-F7 | Parking type filter | `_filter_conditions` | `::test_geo_f7_f9_type_vehicle_and_feature_filters` |
+| GEO-F8 | Feature filter (all requested present) | `_filter_conditions` | `::test_geo_f7_f9_type_vehicle_and_feature_filters` |
+| GEO-F9 | Vehicle compatibility filter | `_filter_conditions` | `::test_geo_f7_f9_type_vehicle_and_feature_filters` |
+| GEO-F10 | Availability filter (`start`, `end`) | Not implemented: needs availability and bookings (Gate 4); the parameters are refused until then (D25) | `::test_nearby_rejects_bad_parameters` |
+| GEO-F11 | Distance ranking (`ST_Distance`, metres) | `find_live_spots` | `::test_geo_f11_results_are_nearest_first`, `::test_geo_distances_match_known_landmarks` |
+| GEO-F12 | Price ranking | `find_live_spots` (D25) | `::test_geo_f12_price_sort_is_cheapest_first_then_nearest` |
+| GEO (search requirements) | Only live listings; pagination; current prices | `listing/service.py` `_live_conditions`, `host/service.py` `host_ids_hiding_listings` | `::test_geo_search_shows_listings_only_of_hosts_in_good_standing_LIST_R2`, `::test_geo_search_excludes_listings_that_are_off_or_not_approved_LIST_R2`, `::test_hidden_hosts_are_exactly_those_whose_listings_may_not_stay_live`, `::test_pagination_walks_every_result_once`, `::test_results_carry_what_a_card_shows_and_nothing_private` |
+| GEO-R1 | Cache by geohash cell and filters, invalidated by version counters, re-validated | `app/modules/geo/cache.py`, `geo/service.py` `_cached_candidates`, `geo/handlers.py`, `geo/geohash.py` (D26) | `integration/test_geo_cache.py` (`::test_geo_r1_repeat_searches_in_one_cell_hit_the_cache`, `::test_geo_r1_cached_candidates_are_rechecked_against_the_database`, `::test_geo_r1_listing_events_make_cached_lists_stale`, `::test_geo_r1_cached_and_uncached_searches_always_agree`, `::test_search_works_without_redis`), `unit/test_geohash.py::test_candidate_circle_holds_everything_any_searcher_in_the_cell_can_find_GEO_R1` |
+| GEO-R2 | A `search_events` row per search with the session id | `geo/models.py` `SearchEvent`, `geo/service.py` `_record`, migration `0004` (D27) | `::test_geo_r2_each_search_writes_a_search_event`, `::test_geo_r2_later_pages_and_bad_session_headers` |
 
 Not implemented yet, by design: the risk flag raised on refresh-token reuse (the event is
 published; the Risk module consumes it in Gate 8), email verification (no endpoint in the
-spec), `platform_config` (later gate), and LIST-R4 to R6, which need bookings (Gate 4).
+spec), `platform_config` (later gate), LIST-R4 to R6 and GEO-F10, which need bookings
+(Gate 4), and cache invalidation by bookings (GEO-R1's free-slot part, Gate 4).
 Gate 2's exit criterion, host to verified to active listing end to end, is
 `integration/test_gate2_end_to_end.py::test_g2_host_verified_active_listing_flow`.
+Gate 3's exit criterion: the geo tests above pass, and search p95 is measured with
+`scripts/bench_search.py` (results in the README, D32).
 
 ## Cross-cutting items
 
@@ -82,3 +100,14 @@ Gate 2's exit criterion, host to verified to active listing end to end, is
 | 16.3 Request body size limits in the error envelope | `app/core/body_limit.py` | `integration/test_body_limit.py` |
 | 16.3 Object-level authorisation (hosts see only their own listings) | `listing/service.py` `_own_listing`, `host/service.py` `_own_host` | `test_listings.py::test_hosts_only_touch_their_own_listings`, `test_host_onboarding.py::test_host_r2_documents_are_private_random_named_and_owner_or_admin_only` |
 | Appendix B: PostGIS + btree_gist enabled by the first migration | `alembic/versions/0001_baseline.py` | `integration/test_migrations.py` |
+| 13 Redis geo cache degrades to the database | `geo/cache.py` | `test_geo_cache.py::test_search_works_without_redis`, `::test_failing_redis_is_retried_later_not_on_every_search`, `::test_every_redis_failure_is_a_bypass_never_an_error` |
+| 14.3 `GET /config/public` | `app/core/public_config.py` (D30) | `integration/test_public_config.py` |
+| 15.1 Address search through Nominatim, rate-capped, behind an interface | `geo/geocoding.py`, `geo/service.py` `find_places` (D29) | `integration/test_place_search.py` |
+| 15.1 Vendored map libraries, no CDN | `frontend/vendor/` (F2) | `unit/test_frontend_files.py::test_vendored_files_match_their_recorded_hashes`, `test_frontend_and_headers.py::test_app_pages_and_map_library_are_served` |
+| 15.1 CSP-safe pages, one entry module per page, no HTML from strings | `frontend/*.html`, `frontend/js/` | `unit/test_frontend_files.py::test_pages_work_under_the_content_security_policy`, `::test_scripts_never_build_html_from_strings_except_the_fixed_layout` |
+| 15.1 Shared modules `api.js` (error envelope, `X-Search-Session`), `format.js`, `map.js`, `layout.js` | `frontend/js/` | Checked in the browser (search and listing pages) |
+| 15.4 `search.html` and `listing.html` | `frontend/search.html`, `frontend/listing.html`, `js/pages/` (F2) | Checked in the browser at 1280 px and 360 px (no horizontal scroll), with no console errors |
+| 16.1 Search latency measured | `scripts/bench_search.py` (D32) | README results |
+| 16.3 Rate limits on search and place lookups | `geo/router.py` (D28) | `test_geo_search.py::test_search_is_rate_limited_per_ip`, `test_place_search.py::test_place_search_is_limited_per_ip`, `::test_place_lookups_upstream_are_limited_to_one_a_second` |
+| 0 item 6: typed place text never logged | `geo/service.py` `find_places` | `test_place_search.py::test_typed_place_text_is_never_logged` |
+| 21.1 Seed data (10,000 listings, idempotent) | `scripts/seed.py`, `make seed` (D31) | `integration/test_seed.py` |

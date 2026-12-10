@@ -6,9 +6,10 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 2 of 9** (hosts, verification, listings, uploads, field encryption) on top of
-accounts and roles (Gate 1), the scaffold and the landing page. See `CLAUDE.md` for the gate checklist and
-`ParkEase_Technical_Specification.md` for the full specification.
+Status: **Gate 3 of 9** (map search, seed data, the search and listing pages) on top of hosts
+and listings (Gate 2), accounts and roles (Gate 1), the scaffold and the landing page. See
+`CLAUDE.md` for the gate checklist and `ParkEase_Technical_Specification.md` for the full
+specification.
 
 ## Stack
 
@@ -16,7 +17,8 @@ Python 3.12 · FastAPI 0.166 · Pydantic 2.14 · SQLAlchemy 2.1 (synchronous, ps
 Alembic 1.20 · PostgreSQL 16 + PostGIS 3.7 · Redis 7 (optional) · structlog 26 ·
 prometheus-client 0.26 · PyJWT 2.15 (HS256) · argon2-cffi 25.1 (Argon2id) ·
 email-validator 2.4 · GeoAlchemy2 0.21 · cryptography 51 (Fernet) · Pillow 13 ·
-python-multipart 0.0.34 · vanilla HTML/CSS/JavaScript (ES modules, no build step).
+python-multipart 0.0.34 · vanilla HTML/CSS/JavaScript (ES modules, no build step) with
+Leaflet 1.9.4 and Leaflet.markercluster 1.5.3 (vendored) and OpenStreetMap tiles.
 Dev: pytest 9.2, ruff 0.17, mypy 2.4 (strict), import-linter 2.17. Versions are pinned in
 `requirements*.txt`.
 
@@ -37,8 +39,12 @@ make up          # db, redis, mailpit, api and worker; the API migrates the data
 - Listing photos: `/media/...`; verification documents are never served statically
 
 ```bash
+make seed                                 # 20 hosts and 10,000 listings around Mumbai (idempotent)
 make create-admin email=ops@example.com   # first admin account; asks for the password
 ```
+
+Then open http://localhost:8000/search.html: search a place or pincode, use your location, or
+move the map and press "Search this area".
 
 ```bash
 make venv        # once: .venv with the dev tools
@@ -73,6 +79,10 @@ make down        # stop (data volumes are kept)
 | `GET /admin/hosts`, `/admin/hosts/{id}`, `.../documents/{id}` | Verification queue, details, document download (audited) |
 | `POST /admin/hosts/{id}/verification`, `/suspend` | start_review, verify, reject; suspend (listings go offline) |
 | `GET /admin/listings`, `POST /admin/listings/{id}/moderate` | Moderation queue; verify, reject, suspend |
+| `GET /search/nearby?lat&lng&radius_m` | Live listings within a radius, nearest first (or cheapest first) |
+| `GET /search/bbox?min_lat&min_lng&max_lat&max_lng` | Live listings in a map area |
+| `GET /search/places?q` | Area, landmark or pincode to coordinates (OpenStreetMap Nominatim, India) |
+| `GET /config/public` | Map centre, currency and search limits for the pages |
 
 Access tokens last 15 minutes, refresh tokens 7 days. Every request re-checks the account, so a
 suspension takes effect at once. Roles follow the spec's permission matrix (section 3.2), held
@@ -83,6 +93,13 @@ and the host is verified (or being re-verified after changing their bank or iden
 After approval, changes to the title, description, location, address or photos go back to an
 admin; price, capacity, type, vehicles and features change at once. Bank and identity numbers
 are encrypted at rest and only ever shown masked (`XXXX1234`).
+
+**Search** filters by parking type, features (all of them), vehicle, booking type and price
+in paise (`min_price_paise`, `max_price_paise`), sorts by distance or price, and pages up to 100
+results at a time. Repeated searches in the same area are served from a Redis cache of
+candidate ids that is always re-checked against the database, so results are never stale; a
+listing change invalidates the cache cells around it (`docs/DECISIONS.md` D25-D28). The search
+page keeps its place and filters in the URL, so a search can be reloaded or shared.
 
 ## Layout
 
@@ -95,39 +112,65 @@ app/modules/     domain modules, added gate by gate (boundaries enforced by impo
   identity/      accounts, roles, phone codes, sessions, password reset, suspension
   host/          host profiles, verification documents, admin verification
   listing/       listings, photos, moderation; takes listings offline when a host is suspended
+  geo/           search (radius, map area), the search cache, place lookup, search events
 app/main.py      FastAPI app factory; serves frontend/ at /
 app/worker.py    worker process: outbox dispatcher (scheduled jobs join it later)
 alembic/         migrations
-frontend/        static site (landing page so far)
+frontend/        static site: landing, search and listing pages; vendor/ holds Leaflet
 tests/           unit/, integration/, architecture/
 docs/            DECISIONS.md, TRACEABILITY.md
 docker/          PostGIS image, Prometheus config
-scripts/hero/    scripts that built the landing page's hero images
+scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built the landing
+                 page's hero images
 ```
 
 ## Results
 
-| Check | Result (Gate 2) |
+| Check | Result (Gate 3) |
 |---|---|
-| Tests | 387 passed (Gate 1: 202, Gate 0: 37); about 100 s with coverage, 40 s without |
+| Tests | 514 passed (Gate 2: 387, Gate 1: 202, Gate 0: 37); about 155 s with coverage |
 | Coverage (`app/`) | 99% |
+| Geo search | radius and box contents checked point by point; distances against known Mumbai landmarks; every filter, both sorts, paging; live-listing rules for every host and listing state; the spatial indexes used (`EXPLAIN`) |
+| Search cache | cached and uncached searches agree on 250 listings and 40 random searches; listing changes invalidate; works with Redis stopped or failing |
 | Permission matrix (spec 3.2) | all 32 cells tested |
 | State machines | every host verification transition (18 pairs) and listing moderation transition (12 pairs) tested |
-| Lint, format, mypy strict, import contracts (3), `alembic check` | all pass |
-| Live stack: driver verifies phone → becomes host → uploads ID → submits → admin verifies → listing with photo approved and switched on → visible to the public; photo served without its EXIF data; document not reachable at `/media`; host suspended → listing hidden at once and switched off by the worker; no password, token, code, bank or identity number in the logs | pass |
-| `make up` + `make check` from a clean clone (fresh virtualenv and volumes) | pass |
+| Lint, format, mypy strict (`app/` and the scripts), import contracts (3), `alembic check` | all pass |
+| Seed | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing |
+| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus |
+| `make up` + `make check` from a clean clone (fresh virtualenv and volumes) | pass (seeded the same 10,000 listings, 9,556 live; 514 tests) |
 | CI | workflow written; not yet run on GitHub (no remote) |
 
-Concurrency, load-test and Lighthouse results are added by the gates that produce them.
+**Search latency** (`make bench`, 10,000 seeded listings, 1,000 searches per scenario over HTTP;
+MacBook with Apple M4, 10 cores, 16 GB; the stack in Colima with 4 CPUs and 4 GB; one uvicorn
+worker with `--reload`):
+
+| Scenario | 1 client: p50 / p95 / p99 | 8 concurrent clients: p50 / p95 / p99 |
+|---|---|---|
+| Nearby, repeated areas (mostly cache hits) | 6.7 / 9.2 / 11.8 ms | 35.7 / 62.7 / 69.9 ms |
+| Nearby, new areas, radius 0.5-3 km, some filters | 6.3 / 13.9 / 19.3 ms | 40.3 / 74.5 / 89.1 ms |
+| Map area (bbox), some filters | 4.4 / 6.4 / 7.8 ms | 26.5 / 46.3 / 56.7 ms |
+
+Target (spec 16.1): nearby search p95 under 500 ms, other API calls under 300 ms; met with a
+wide margin. With 8 clients the time is mostly queueing in the single development worker. The
+full load test (50 virtual users, bookings and scans) is Gate 8.
 
 ## Known limitations
 
-- Search, availability, bookings and payments come in later gates. Until bookings exist, the
-  listing rules about existing bookings (cancel on deactivation, price snapshots, capacity
-  against booked slots) are not implemented.
+- Availability, bookings and payments come in later gates. Until bookings exist, search has
+  no start/end filter (GEO-F10), the listing page has no booking panel ("Online booking is
+  coming soon"), and the listing rules about existing bookings (cancel on deactivation, price
+  snapshots, capacity against booked slots) are not implemented.
 - There are no login, registration, host or admin pages yet (the API works; try it at
-  `/docs`). Pages the landing page links to (search, login, footer pages, ...) answer with a
-  JSON 404.
+  `/docs`). Pages the header and footer link to (login, host dashboard, footer pages) answer
+  with a JSON 404.
+- Place search and map tiles use OpenStreetMap's public services (Nominatim, tile servers),
+  whose usage policies suit development and light use only; production needs a paid or
+  self-hosted provider and a contact address in `GEOCODER_USER_AGENT`.
+- The seed data is synthetic. About 0.3% of seeded listings sit on small ponds or pools inside
+  neighbourhoods (none in the sea, creeks, rivers or lakes; D31).
+- Lighthouse has not been run yet (spec 15.7; Gate 9). The search and listing pages were
+  checked by hand in the in-app browser (Chromium) at 1280 px and 360 px, not in Safari or
+  Firefox.
 - Files are stored on local disk (a Docker volume); there is no object storage or virus scan.
 - Reinstating a suspended host or account does not switch their listings back on; the host
   does that.

@@ -30,6 +30,8 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 | Apply migrations | `make migrate` (the api container also migrates on start) |
 | New migration | `make makemigrations name="add users"` (review it; add triggers by hand) |
 | First admin | `make create-admin email=ops@example.com` (asks for the password) |
+| Seed data (20 hosts, 10,000 listings; idempotent) | `make seed` (stack running) |
+| Search latency benchmark | `SEARCH_REQUESTS_PER_MINUTE=100000 make up`, `make seed`, then `make bench` |
 | Worker in the foreground | `make worker` |
 
 Tests need `make services` running (db, redis, mailpit). They use the database
@@ -73,6 +75,10 @@ another project on this Mac: use `API_PORT=8001 make up`.
   routes declare their body cap with `openapi_extra=max_body(n)`.
 - Cross-module reactions go through outbox handlers registered in `app/worker.py`
   (e.g. `listing/handlers.py`); handlers never commit and must be idempotent.
+- Frontend pages: one entry module per page, `js/layout.js` for header and footer,
+  `js/api.js` for every API call, user text only through `textContent`; no inline scripts,
+  styles or event handlers (the CSP blocks them, `tests/unit/test_frontend_files.py` checks).
+  New third-party files go in `frontend/vendor/` with their hash in its README.
 - Tests run against real PostgreSQL/PostGIS and Redis, never SQLite or mocks for anything with
   constraints, locks or geography. Rule tests carry the rule ID in their name.
   `tests/factories.py` creates users and bearer headers quickly.
@@ -82,8 +88,8 @@ another project on this Mac: use `API_PORT=8001 make up`.
 |---|---|---|
 | G0 | Scaffold: layout, compose, config, logging, request IDs, error envelope, health/ready/metrics, Alembic baseline, CI, lint/types, import-linter, this file | Done (approved) |
 | G1 | Identity, RBAC, audit logs, outbox + worker, rate limiting | Done (approved) |
-| G2 | Host onboarding, listings, uploads, admin verification, field encryption | Done (awaiting owner approval) |
-| G3 | Geo discovery, seed (10k listings), first app pages | Not started |
+| G2 | Host onboarding, listings, uploads, admin verification, field encryption | Done (approved) |
+| G3 | Geo discovery, seed (10k listings), first app pages | Done (awaiting owner approval) |
 | G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Not started |
 | G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Not started |
 | G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Not started |

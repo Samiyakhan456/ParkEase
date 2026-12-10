@@ -13,24 +13,31 @@ from app.core.config import Settings, get_settings
 from app.core.db import make_engine, make_session_factory
 from app.core.logging import configure_logging, get_logger
 from app.core.outbox import HandlerRegistry, OutboxDispatcher
+from app.core.redis import make_redis
+from app.modules.geo import handlers as geo_handlers
+from app.modules.geo.cache import GeoCache
 from app.modules.listing import handlers as listing_handlers
 
 log = get_logger("app.worker")
 
 
-def build_registry() -> HandlerRegistry:
+def build_registry(geo_cache: GeoCache | None = None) -> HandlerRegistry:
     """Event handlers by topic. Modules register theirs here as they arrive (Notification,
-    Risk, ...); events nobody handles yet are marked done."""
+    Risk, ...); events nobody handles yet are marked done. Without a cache (no Redis), the
+    search-cache handlers do nothing."""
     registry = HandlerRegistry()
     listing_handlers.register(registry)
+    geo_handlers.register(registry, geo_cache or GeoCache(None, nearby_ttl_seconds=60))
     return registry
 
 
 def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | None = None) -> None:
     engine = make_engine(settings.database_url)
+    redis_client = make_redis(settings.redis_url)
+    geo_cache = GeoCache(redis_client, nearby_ttl_seconds=settings.nearby_cache_ttl_seconds)
     dispatcher = OutboxDispatcher(
         make_session_factory(engine),
-        registry or build_registry(),
+        registry or build_registry(geo_cache),
         max_attempts=settings.outbox_max_attempts,
     )
     log.info("worker.started", env=settings.env, poll_seconds=settings.worker_poll_seconds)
@@ -45,6 +52,8 @@ def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | N
                 stop.wait(settings.worker_poll_seconds)
     finally:
         engine.dispose()
+        if redis_client is not None:
+            redis_client.close()
         log.info("worker.stopped")
 
 

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parking space | ParkEase</title>
+  <meta name="description" content="Photos, prices, features and location of a ParkEase parking space.">
+  <meta name="theme-color" content="#f5f8fb">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pages/listing.css">
+
+  <script src="vendor/leaflet/leaflet.js" defer></script>
+  <script type="module" src="js/pages/listing.js"></script>
+</head>
+<body class="app-page app-page--listing">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="listing" aria-busy="true" data-listing>
+    <p class="listing__back">
+      <a class="text-button" href="search.html" data-back>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span data-back-label>Find parking</span>
+      </a>
+    </p>
+
+    <div class="listing__loading" data-loading aria-hidden="true">
+      <div class="skeleton listing__loading-title"></div>
+      <div class="skeleton listing__loading-line"></div>
+      <div class="skeleton listing__loading-photo"></div>
+    </div>
+
+    <div class="listing__problem" data-problem hidden></div>
+
+    <article class="listing__content" data-content hidden>
+      <header class="listing__head">
+        <p class="listing__eyebrow" data-type></p>
+        <h1 class="listing__title" data-title tabindex="-1"></h1>
+        <p class="listing__address" data-address></p>
+        <p class="listing__rating" data-rating></p>
+      </header>
+
+      <div class="listing__layout">
+        <div class="listing__main">
+          <section class="gallery" aria-label="Photos" data-gallery></section>
+
+          <section class="listing__section" aria-labelledby="about-title">
+            <h2 class="listing__section-title" id="about-title">About this space</h2>
+            <p class="listing__description" data-description></p>
+            <dl class="facts">
+              <div class="facts__item"><dt>Type</dt><dd data-fact-type></dd></div>
+              <div class="facts__item"><dt>Spaces</dt><dd data-fact-capacity></dd></div>
+              <div class="facts__item"><dt>Vehicles</dt><dd data-fact-vehicles></dd></div>
+            </dl>
+          </section>
+
+          <section class="listing__section" aria-labelledby="features-title" data-features-section>
+            <h2 class="listing__section-title" id="features-title">Features</h2>
+            <ul class="tags tags--large" role="list" data-features></ul>
+          </section>
+
+          <section class="listing__section" aria-labelledby="location-title">
+            <h2 class="listing__section-title" id="location-title">Location</h2>
+            <p data-location-address></p>
+            <div class="listing__map" data-map role="region" aria-label="Map showing where the space is"></div>
+            <a class="text-button" data-osm-link target="_blank" rel="noopener noreferrer">
+              Open in OpenStreetMap<span class="visually-hidden"> (opens in a new tab)</span>
+            </a>
+          </section>
+        </div>
+
+        <aside class="booking-panel" aria-labelledby="prices-title">
+          <h2 class="booking-panel__title" id="prices-title">Prices</h2>
+          <ul class="rates" role="list" data-rates></ul>
+          <p class="booking-panel__note">Online booking is coming soon.</p>
+        </aside>
+      </div>
+    </article>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Find parking | ParkEase</title>
+  <meta name="description" content="Find parking near you on a map: compare prices, distance and features, then pick a space.">
+  <meta name="theme-color" content="#f5f8fb">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="vendor/markercluster/MarkerCluster.css">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pages/search.css">
+
+  <script src="vendor/leaflet/leaflet.js" defer></script>
+  <script src="vendor/markercluster/leaflet.markercluster.js" defer></script>
+  <script type="module" src="js/pages/search.js"></script>
+</head>
+<body class="app-page app-page--search" data-view="list">
+  <a class="skip-link" href="#results-title">Skip to results</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="search">
+    <section class="search__panel" aria-label="Search" data-panel>
+      <form class="place-search" role="search" data-place-form>
+        <label class="field__label" for="place-q">Where do you need parking?</label>
+        <div class="place-search__row">
+          <input class="input place-search__input" id="place-q" name="q" type="search"
+                 placeholder="Area, landmark or pincode" autocomplete="off" enterkeyhint="search"
+                 maxlength="100" aria-describedby="place-message">
+          <button class="icon-button place-search__submit" type="submit" aria-label="Search this place">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <path d="m15.5 15.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+        <p class="field__message" id="place-message" data-place-message aria-live="polite"></p>
+        <div class="place-choices" data-place-choices hidden>
+          <p class="place-choices__title">Not this place? Pick another:</p>
+          <ul class="place-choices__list" role="list" data-place-list></ul>
+        </div>
+        <button class="text-button" type="button" data-locate>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          Use my location
+        </button>
+      </form>
+
+      <form class="filters" data-filters data-open="false" aria-label="Filters">
+        <button class="filters__toggle" type="button" aria-expanded="false" aria-controls="filters-body" data-filters-toggle>
+          Filters <span class="filters__count" data-filter-count></span>
+        </button>
+        <div class="filters__body" id="filters-body">
+          <fieldset class="filters__group">
+            <legend class="field__label">Type of space</legend>
+            <div class="chips">
+              <label class="chip"><input type="checkbox" name="parking_type" value="OPEN"><span>Open</span></label>
+              <label class="chip"><input type="checkbox" name="parking_type" value="COVERED"><span>Covered</span></label>
+              <label class="chip"><input type="checkbox" name="parking_type" value="UNDERGROUND"><span>Underground</span></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="filters__group">
+            <legend class="field__label">Features</legend>
+            <div class="chips">
+              <label class="chip"><input type="checkbox" name="features" value="CCTV"><span>CCTV</span></label>
+              <label class="chip"><input type="checkbox" name="features" value="LIGHTING"><span>Lighting</span></label>
+              <label class="chip"><input type="checkbox" name="features" value="SECURITY"><span>Security</span></label>
+              <label class="chip"><input type="checkbox" name="features" value="GUARD"><span>Guard</span></label>
+              <label class="chip"><input type="checkbox" name="features" value="GATED_ACCESS"><span>Gated access</span></label>
+              <label class="chip"><input type="checkbox" name="features" value="EV_CHARGING"><span>EV charging</span></label>
+            </div>
+          </fieldset>
+
+          <div class="filters__row">
+            <div class="field">
+              <label class="field__label" for="vehicle-type">Vehicle</label>
+              <select class="input select" id="vehicle-type" name="vehicle_type">
+                <option value="">Any vehicle</option>
+                <option value="BIKE">Bike</option>
+                <option value="CAR">Car</option>
+                <option value="SUV">SUV</option>
+                <option value="VAN">Van</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="booking-type">Booking</label>
+              <select class="input select" id="booking-type" name="booking_type">
+                <option value="">Any</option>
+                <option value="HOURLY">By the hour</option>
+                <option value="DAILY">By the day</option>
+                <option value="MONTHLY">By the month</option>
+              </select>
+            </div>
+          </div>
+
+          <fieldset class="filters__group">
+            <legend class="field__label">Price per <span data-price-unit>hour</span></legend>
+            <div class="filters__row">
+              <div class="field">
+                <label class="visually-hidden" for="min-price">Lowest price in rupees</label>
+                <div class="input-affix"><span aria-hidden="true">₹</span>
+                  <input class="input" id="min-price" name="min_price" type="number" inputmode="numeric" min="0" max="100000" step="1" placeholder="Min" aria-describedby="price-message">
+                </div>
+              </div>
+              <div class="field">
+                <label class="visually-hidden" for="max-price">Highest price in rupees</label>
+                <div class="input-affix"><span aria-hidden="true">₹</span>
+                  <input class="input" id="max-price" name="max_price" type="number" inputmode="numeric" min="0" max="100000" step="1" placeholder="Max" aria-describedby="price-message">
+                </div>
+              </div>
+            </div>
+            <p class="field__message field__message--error" id="price-message" data-price-message></p>
+          </fieldset>
+
+          <div class="filters__row">
+            <div class="field" data-radius-field>
+              <label class="field__label" for="radius">Distance</label>
+              <select class="input select" id="radius" name="radius_m">
+                <option value="500">Within 500 m</option>
+                <option value="1000">Within 1 km</option>
+                <option value="2000">Within 2 km</option>
+                <option value="5000">Within 5 km</option>
+                <option value="10000">Within 10 km</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="sort">Sort by</label>
+              <select class="input select" id="sort" name="sort">
+                <option value="distance">Nearest first</option>
+                <option value="price">Lowest price</option>
+              </select>
+            </div>
+          </div>
+
+          <button class="text-button" type="reset" data-clear-filters>Clear filters</button>
+        </div>
+      </form>
+
+      <section class="results" aria-labelledby="results-title">
+        <h1 class="results__title" id="results-title" tabindex="-1" data-summary aria-live="polite">Finding parking…</h1>
+        <ul class="results__list" role="list" data-results aria-busy="true"></ul>
+        <div class="results__state" data-state hidden></div>
+        <div class="results__more" data-more hidden>
+          <p class="results__progress" data-progress></p>
+          <button class="button button--secondary" type="button" data-more-button>Show more</button>
+        </div>
+      </section>
+    </section>
+
+    <section class="search__map" aria-label="Map of results" data-map-section>
+      <div class="search__map-canvas" data-map></div>
+      <button class="button search__area" type="button" data-search-area hidden>Search this area</button>
+    </section>
+
+    <button class="view-switch" type="button" data-view-switch aria-controls="main">
+      <span data-view-label>Show map</span>
+    </button>
+  </main>
+</body>
+</html>

@@ -21,6 +21,7 @@ ParkingType = Literal["OPEN", "COVERED", "UNDERGROUND"]
 VehicleType = Literal["BIKE", "CAR", "SUV", "VAN"]
 Feature = Literal["CCTV", "SECURITY", "EV_CHARGING", "LIGHTING", "GUARD", "COVERED", "GATED_ACCESS"]
 ListingStatus = Literal["PENDING", "VERIFIED", "REJECTED", "SUSPENDED"]
+BookingType = Literal["HOURLY", "DAILY", "MONTHLY"]
 
 MAX_PRICE_PAISE = 10_000_000  # Rs 1,00,000 for one hour, day or month
 MAX_CAPACITY = 500
@@ -183,3 +184,24 @@ class ListingPage(BaseModel):
     items: list[ListingResponse]
     limit: int
     offset: int
+
+
+class ListingCard(BaseModel):
+    """What a search result shows about a live listing (spec 15.4 result list)."""
+
+    id: uuid.UUID
+    title: str
+    latitude: float
+    longitude: float
+    formatted_address: str | None
+    parking_type: ParkingType
+    supported_vehicle_types: list[VehicleType]
+    features: list[Feature]
+    capacity: int
+    price_hourly_paise: int | None
+    price_daily_paise: int | None
+    price_monthly_paise: int | None
+    currency: str
+    rating_avg: float
+    rating_count: int
+    photo_url: str | None = Field(description="First photo, or null when there is none")

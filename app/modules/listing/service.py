@@ -15,10 +15,13 @@ transaction.
 """
 
 import uuid
+from collections.abc import Collection
+from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from geoalchemy2 import WKTElement
-from sqlalchemy import select
+from sqlalchemy import Boolean, ColumnElement, func, select
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.orm import Session
 
 from app.core import audit, outbox
@@ -30,10 +33,12 @@ from app.core.storage import FileStorage, random_key
 from app.core.uploads import CleanFile
 from app.modules.host import service as host_service
 from app.modules.host.service import HostStanding
-from app.modules.listing.models import ParkingSpot, ParkingSpotImage
+from app.modules.listing.models import PLAIN_GEOMETRY, ParkingSpot, ParkingSpotImage
 from app.modules.listing.schemas import (
+    BookingType,
     CreateListingRequest,
     Feature,
+    ListingCard,
     ListingImageResponse,
     ListingPage,
     ListingResponse,
@@ -632,3 +637,203 @@ def deactivate_all_for_host(session: Session, host_id: uuid.UUID, reason: str) -
     if count:
         log.info("listing.host_listings_deactivated", host_id=str(host_id), count=count)
     return count
+
+
+# ---------- search (for the Geo module, spec 8.4) ----------
+
+_RATE_COLUMNS = {
+    "HOURLY": ParkingSpot.price_hourly_paise,
+    "DAILY": ParkingSpot.price_daily_paise,
+    "MONTHLY": ParkingSpot.price_monthly_paise,
+}
+SortOrder = Literal["distance", "price"]
+
+
+@dataclass(frozen=True)
+class SpotFilters:
+    """Search filters (GEO-F6..F9). Prices compare against the rate for `booking_type`, or the
+    hourly rate when no booking type is given (DECISIONS D26)."""
+
+    parking_types: frozenset[str] = field(default_factory=frozenset)
+    vehicle_type: str | None = None
+    features: frozenset[str] = field(default_factory=frozenset)
+    booking_type: BookingType | None = None  # when set, only listings that offer it
+    min_price_paise: int | None = None
+    max_price_paise: int | None = None
+
+    @property
+    def rate_type(self) -> BookingType:
+        return self.booking_type or "HOURLY"
+
+
+@dataclass(frozen=True)
+class Circle:
+    latitude: float
+    longitude: float
+    radius_m: float
+
+
+@dataclass(frozen=True)
+class Box:
+    min_latitude: float
+    min_longitude: float
+    max_latitude: float
+    max_longitude: float
+
+
+@dataclass(frozen=True)
+class SpotMatch:
+    card: ListingCard
+    distance_m: float
+
+
+@dataclass(frozen=True)
+class SpotPage:
+    matches: list[SpotMatch]
+    total: int
+
+
+def _geography(latitude: float, longitude: float) -> ColumnElement[Any]:
+    return func.ST_GeogFromText(
+        f"SRID=4326;POINT({longitude:.{COORDINATE_DECIMALS}f} {latitude:.{COORDINATE_DECIMALS}f})"
+    )
+
+
+def _within(area: Circle | Box) -> ColumnElement[bool]:
+    if isinstance(area, Circle):
+        # Radius search on geography: metres, served by parking_spots_location_gix.
+        return func.ST_DWithin(
+            ParkingSpot.location, _geography(area.latitude, area.longitude), area.radius_m
+        )
+    # Viewport search in planar coordinates, served by parking_spots_location_geom_gix.
+    envelope = func.ST_MakeEnvelope(
+        area.min_longitude, area.min_latitude, area.max_longitude, area.max_latitude, 4326
+    )
+    overlaps = sql_cast(ParkingSpot.location, PLAIN_GEOMETRY).op("&&", return_type=Boolean)
+    return cast(ColumnElement[bool], overlaps(envelope))
+
+
+def _live_conditions(session: Session) -> list[ColumnElement[bool]]:
+    """LIST-R2 in SQL: switched on, approved, and the host in good standing."""
+    conditions = [ParkingSpot.is_active.is_(True), ParkingSpot.verification_status == "VERIFIED"]
+    hidden = host_service.host_ids_hiding_listings(session)
+    if hidden:
+        conditions.append(ParkingSpot.host_id.not_in(hidden))
+    return conditions
+
+
+def _filter_conditions(filters: SpotFilters, *, prices: bool) -> list[ColumnElement[bool]]:
+    conditions: list[ColumnElement[bool]] = []
+    if filters.parking_types:
+        conditions.append(ParkingSpot.parking_type.in_(sorted(filters.parking_types)))
+    if filters.vehicle_type is not None:
+        conditions.append(ParkingSpot.supported_vehicle_types.contains([filters.vehicle_type]))
+    if filters.features:
+        conditions.append(ParkingSpot.features.contains(sorted(filters.features)))
+    rate = _RATE_COLUMNS[filters.rate_type]
+    if filters.booking_type is not None:
+        conditions.append(rate.is_not(None))
+    if prices and filters.min_price_paise is not None:
+        conditions.append(rate >= filters.min_price_paise)
+    if prices and filters.max_price_paise is not None:
+        conditions.append(rate <= filters.max_price_paise)
+    return conditions
+
+
+def _card(spot: ParkingSpot) -> ListingCard:
+    return ListingCard(
+        id=spot.id,
+        title=spot.title,
+        latitude=round(spot.latitude, COORDINATE_DECIMALS),
+        longitude=round(spot.longitude, COORDINATE_DECIMALS),
+        formatted_address=spot.formatted_address,
+        parking_type=cast(ParkingType, spot.parking_type),
+        supported_vehicle_types=cast(list[VehicleType], spot.supported_vehicle_types),
+        features=cast(list[Feature], spot.features),
+        capacity=spot.capacity,
+        price_hourly_paise=spot.price_hourly_paise,
+        price_daily_paise=spot.price_daily_paise,
+        price_monthly_paise=spot.price_monthly_paise,
+        currency=spot.currency,
+        rating_avg=float(spot.rating_avg),
+        rating_count=spot.rating_count,
+        photo_url=_image_response(spot.images[0]).url if spot.images else None,
+    )
+
+
+def find_live_spots(
+    session: Session,
+    *,
+    origin: tuple[float, float],
+    area: Circle | Box,
+    filters: SpotFilters,
+    sort: SortOrder,
+    limit: int,
+    offset: int,
+    among: Collection[uuid.UUID] | None = None,
+) -> SpotPage:
+    """Live listings in `area` that match `filters`, with their distance in metres from
+    `origin` (latitude, longitude), sorted by distance or by the rate (cheapest first, then
+    nearest). `among` narrows the search to candidate ids from the search cache; every rule is
+    still checked here, so a stale candidate list can never show a hidden listing or an old
+    price (GEO-R1)."""
+    if among is not None and not among:
+        return SpotPage(matches=[], total=0)
+    distance = func.ST_Distance(ParkingSpot.location, _geography(*origin)).label("distance_m")
+    conditions = [
+        *_live_conditions(session),
+        *_filter_conditions(filters, prices=True),
+        _within(area),
+    ]
+    if among is not None:
+        conditions.append(ParkingSpot.id.in_(list(among)))
+    if sort == "distance":
+        order = [distance, ParkingSpot.id]
+    else:
+        rate = _RATE_COLUMNS[filters.rate_type]
+        order = [rate.asc().nulls_last(), distance, ParkingSpot.id]
+    rows = session.execute(
+        select(ParkingSpot, distance, func.count().over().label("total"))
+        .where(*conditions)
+        .order_by(*order)
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    if rows:
+        total = int(rows[0].total)
+    elif offset == 0:
+        total = 0
+    else:  # past the last page: count without fetching
+        total = session.scalar(select(func.count(ParkingSpot.id)).where(*conditions)) or 0
+    return SpotPage(
+        matches=[SpotMatch(card=_card(row[0]), distance_m=float(row[1])) for row in rows],
+        total=total,
+    )
+
+
+def spot_ids_within(
+    session: Session, circle: Circle, filters: SpotFilters, *, cap: int
+) -> list[uuid.UUID] | None:
+    """Candidate ids for the nearby-search cache: listings in `circle` that match the filters
+    which rarely change (type, vehicles, features, offered booking type), whatever their
+    status. Live status and prices are checked when results are built, so switching a listing
+    on or off or changing its price never makes a cached list wrong. None when there are more
+    than `cap` (not worth caching)."""
+    ids = (
+        session.execute(
+            select(ParkingSpot.id)
+            .where(*_filter_conditions(filters, prices=False), _within(circle))
+            .limit(cap + 1)
+        )
+        .scalars()
+        .all()
+    )
+    return None if len(ids) > cap else list(ids)
+
+
+def location_of(session: Session, listing_id: uuid.UUID) -> tuple[float, float] | None:
+    """(latitude, longitude) of a listing, or None if it does not exist."""
+    row = session.execute(
+        select(ParkingSpot.latitude, ParkingSpot.longitude).where(ParkingSpot.id == listing_id)
+    ).first()
+    return None if row is None else (float(row[0]), float(row[1]))

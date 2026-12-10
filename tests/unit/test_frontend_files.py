@@ -1,0 +1,90 @@
+"""Static checks on the frontend (spec 15.1): vendored libraries are the verified downloads,
+and pages work under the site's Content Security Policy (no inline scripts, styles or
+event handlers; only local scripts and stylesheets, plus Google Fonts)."""
+
+import hashlib
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
+VENDOR = FRONTEND / "vendor"
+PAGES = sorted(FRONTEND.glob("*.html"))
+
+
+def test_vendored_files_match_their_recorded_hashes() -> None:
+    listed = dict(
+        (path.removeprefix("./"), digest)
+        for digest, path in re.findall(
+            r"^([0-9a-f]{64})  (\S+)$", (VENDOR / "README.md").read_text(), re.M
+        )
+    )
+    on_disk = {
+        str(path.relative_to(VENDOR))
+        for path in VENDOR.rglob("*")
+        if path.is_file() and path.name != "README.md"
+    }
+    assert on_disk == set(listed), "every vendored file is listed, and nothing else"
+    for name, digest in listed.items():
+        assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest, name
+
+
+class _PageAudit(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.problems: list[str] = []
+        self.local_files: list[str] = []
+        self.modules = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        for name in attributes:
+            if name == "style" or name.startswith("on"):
+                self.problems.append(f"<{tag} {name}=...>")
+        if tag == "style":
+            self.problems.append("<style> element")
+        if tag == "script":
+            source = attributes.get("src")
+            if not source:
+                self.problems.append("inline <script>")
+            else:
+                self._local(source)
+            if attributes.get("type") == "module":
+                self.modules += 1
+        if tag == "link" and attributes.get("rel") == "stylesheet":
+            href = attributes.get("href") or ""
+            if href.startswith("https://fonts.googleapis.com/"):
+                return
+            self._local(href)
+
+    def _local(self, reference: str) -> None:
+        if reference.startswith(("http:", "https:", "//")):
+            self.problems.append(f"remote file {reference}")
+        else:
+            self.local_files.append(reference)
+
+
+@pytest.mark.parametrize("page", PAGES, ids=[page.name for page in PAGES])
+def test_pages_work_under_the_content_security_policy(page: Path) -> None:
+    audit = _PageAudit()
+    audit.feed(page.read_text())
+    assert audit.problems == []
+    assert audit.modules == 1, "one entry module per page (spec 15.1)"
+    for reference in audit.local_files:
+        assert (FRONTEND / reference).is_file(), reference
+
+
+def test_scripts_never_build_html_from_strings_except_the_fixed_layout() -> None:
+    offenders = []
+    for script in FRONTEND.joinpath("js").rglob("*.js"):
+        code = script.read_text()
+        code = re.sub(r"//.*", "", code)  # comments may mention innerHTML
+        for pattern in ("innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "new Function"):
+            if pattern in code and script.name != "layout.js":
+                offenders.append(f"{script.name}: {pattern}")
+    assert offenders == []
+    layout = FRONTEND.joinpath("js", "layout.js").read_text()
+    assert layout.count("innerHTML") == 1  # the constant header and footer markup
+    assert "${" not in layout.split("const HEADER")[1].split("function fragment")[0]
