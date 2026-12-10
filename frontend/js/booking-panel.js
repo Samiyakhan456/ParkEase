@@ -1,11 +1,15 @@
 // The booking panel of listing.html (spec 15.4): booking type, start, end and vehicle; a live
 // quote from /bookings/quote with the price breakdown, free spaces, and the cancellation and
 // overstay terms in plain words; the next free periods when the chosen time is taken.
-// "Reserve and pay" stays disabled until sign-in and checkout exist (Gate 5).
-import { apiGet, apiPost } from './api.js';
+// "Reserve and pay" creates the booking (BOOK-F1, with an Idempotency-Key kept for retries of
+// the same choice) and opens checkout; signed out, it goes to log in first and comes back here
+// with the same choices.
+import { ApiError, apiAuthed, apiGet, apiPost, newIdempotencyKey } from './api.js';
+import { loginUrl, signedInUser } from './auth.js';
 import { VEHICLE_LABELS, formatPaise, offeredRates, plural } from './format.js';
+import { cancellationText, overstayText } from './terms.js';
 import {
-  addHours, addMonths, formatDateTime, formatPeriod, fromLocalValue, nextHalfHour, toLocalValue,
+  addHours, addMonths, formatPeriod, fromLocalValue, nextHalfHour, toLocalValue,
 } from './time.js';
 
 const TYPE_CHOICES = { HOURLY: 'By the hour', DAILY: 'By the day', MONTHLY: 'By the month' };
@@ -24,10 +28,6 @@ function option(value, label) {
   const node = element('option', '', label);
   node.value = value;
   return node;
-}
-
-function percent(bps) {
-  return `${(bps / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
 }
 
 export function initBookingPanel(listing) {
@@ -54,6 +54,8 @@ export function initBookingPanel(listing) {
     cancel: $('[data-terms-cancel]'),
     overstay: $('[data-terms-overstay]'),
     hold: $('[data-terms-hold]'),
+    submit: form.querySelector('.booking-form__submit'),
+    note: $('#reserve-note'),
   };
   const rates = offeredRates(listing);
   if (rates.length === 0) {
@@ -76,6 +78,7 @@ export function initBookingPanel(listing) {
     if ([...select.options].some((item) => item.value === value)) select.value = value;
   };
   wanted(dom.type, params.get('booking_type') || '');
+  wanted(dom.months, params.get('months') || '');
   wanted(dom.vehicle, params.get('vehicle_type') || (listing.supported_vehicle_types.includes('CAR') ? 'CAR' : ''));
 
   const bookingType = () => dom.type.value;
@@ -126,27 +129,6 @@ export function initBookingPanel(listing) {
     return 'Fully booked at this time.';
   }
 
-  function cancelText(terms) {
-    const sentences = [];
-    const partial = terms.partial_refund_bps;
-    if (new Date(terms.full_refund_until) > new Date()) {
-      sentences.push(`Full refund if you cancel by ${formatDateTime(terms.full_refund_until)}.`);
-      sentences.push(partial > 0
-        ? `${percent(partial)} refund if you cancel after that, before the start.`
-        : 'No refund after that.');
-    } else if (partial > 0) {
-      sentences.push(`${percent(partial)} refund if you cancel before the start.`);
-    }
-    sentences.push('No refund once the booking has started.');
-    return sentences.join(' ');
-  }
-
-  function overstayText(terms) {
-    return `You have ${plural(terms.grace_minutes, 'minute')} of grace after the end time. `
-      + `After that, ${formatPaise(terms.fee_per_block_paise)} for every `
-      + `${plural(terms.block_minutes, 'minute')} or part of it.`;
-  }
-
   function renderQuote(quote) {
     const price = quote.price;
     dom.status.textContent = statusText(quote);
@@ -155,10 +137,11 @@ export function initBookingPanel(listing) {
     dom.subtotal.textContent = formatPaise(price.amount_paise);
     dom.total.textContent = formatPaise(price.amount_paise);
     dom.lines.hidden = false;
-    dom.cancel.textContent = cancelText(quote.cancellation);
+    dom.cancel.textContent = cancellationText(quote.cancellation);
     dom.overstay.textContent = overstayText(quote.overstay);
     dom.hold.textContent = `After you reserve, the space is held for ${plural(quote.hold_minutes, 'minute')} while you pay.`;
     dom.terms.hidden = false;
+    dom.submit.disabled = !quote.available;
   }
 
   function renderWindows(windows, chosen) {
@@ -193,6 +176,7 @@ export function initBookingPanel(listing) {
     dom.lines.hidden = true;
     dom.windows.hidden = true;
     dom.terms.hidden = true; // its times belong to the last quote
+    dom.submit.disabled = true;
   }
 
   // ----- quoting -----
@@ -254,7 +238,72 @@ export function initBookingPanel(listing) {
   });
   for (const field of [dom.end, dom.months, dom.vehicle]) field.addEventListener('change', () => requote(0));
   for (const field of [dom.start, dom.end]) field.addEventListener('input', () => requote());
-  form.addEventListener('submit', (event) => event.preventDefault());
+  // ----- reserving -----
+  dom.note.textContent = signedInUser()
+    ? 'You pay on the next page.'
+    : 'You will log in first, then come back here with these choices.';
+  let attempt = { signature: '', key: '' };
+  let reserving = false;
+
+  // This page with the current choices, to come back to after logging in.
+  function returnUrl(chosen) {
+    const back = new URLSearchParams({
+      id: listing.id,
+      booking_type: bookingType(),
+      vehicle_type: dom.vehicle.value,
+      start: toLocalValue(chosen.from),
+    });
+    if (isMonthly()) back.set('months', dom.months.value);
+    else back.set('end', toLocalValue(chosen.until));
+    return `${window.location.pathname}?${back}`;
+  }
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (reserving) return;
+    const chosen = chosenTimes();
+    if (chosen.problem) {
+      dom.message.textContent = chosen.problem;
+      return;
+    }
+    if (!signedInUser()) {
+      window.location.assign(loginUrl(returnUrl(chosen)));
+      return;
+    }
+    const body = {
+      listing_id: listing.id,
+      booking_type: bookingType(),
+      start_time: chosen.from.toISOString(),
+      end_time: chosen.until.toISOString(),
+      vehicle_type: dom.vehicle.value,
+    };
+    // The same choice keeps its key, so a retry after a lost answer cannot book twice.
+    const signature = JSON.stringify(body);
+    if (signature !== attempt.signature) attempt = { signature, key: newIdempotencyKey() };
+    reserving = true;
+    dom.submit.disabled = true;
+    dom.submit.setAttribute('aria-busy', 'true');
+    dom.submit.textContent = 'Reserving…';
+    try {
+      const created = await apiAuthed('POST', '/bookings', {
+        body,
+        headers: { 'Idempotency-Key': attempt.key },
+      });
+      window.location.assign(`/checkout.html?booking=${encodeURIComponent(created.id)}`);
+      return;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        window.location.assign(loginUrl(returnUrl(chosen)));
+        return;
+      }
+      dom.message.textContent = error.message;
+      if (error.code === 'NO_AVAILABILITY') requote(0);
+    }
+    reserving = false;
+    dom.submit.removeAttribute('aria-busy');
+    dom.submit.textContent = 'Reserve and pay';
+    dom.submit.disabled = false;
+  });
 
   requote(0);
 }

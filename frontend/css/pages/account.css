@@ -1,0 +1,68 @@
+/* login.html and register.html: one card in the middle of the page. */
+
+.account {
+  display: grid;
+  place-items: start center;
+  min-height: 60vh;
+  padding: var(--space-7) var(--gutter) var(--space-8);
+}
+
+.account-card {
+  width: min(100%, 440px);
+  padding: var(--space-6);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.account-card__title {
+  font-size: clamp(1.5rem, 3vw, 1.9rem);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.account-card__lead {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.account-form {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}
+
+.account-form__problem {
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.account-form__problem:empty {
+  display: none;
+}
+
+.account-form__submit {
+  width: 100%;
+  margin-top: var(--space-1);
+}
+
+.account-card__switch {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-line);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+@media (max-width: 599px) {
+  .account {
+    padding-top: var(--space-5);
+  }
+
+  .account-card {
+    padding: var(--space-5) var(--space-4);
+  }
+}

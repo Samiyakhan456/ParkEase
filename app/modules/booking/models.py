@@ -87,7 +87,20 @@ class Booking(Base):
     amount_paise: Mapped[int]  # the price at booking time
     # Rates, computation, cancellation and overstay policies, commission (LIST-R5, BOOK-R7).
     pricing_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    payment_intent_id: Mapped[uuid.UUID | None]  # FK to payments from Gate 5
+    # The booking's payment (spec 7.2). bookings and payments refer to each other, so this
+    # foreign key is added after both tables exist (use_alter) and checked at commit: the
+    # booking is inserted with its payment's id already set and the payment row follows in
+    # the same transaction. Updating the just-inserted booking instead made the 100-parallel
+    # booking test time out (DECISIONS D48).
+    payment_intent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "payments.id",
+            use_alter=True,
+            name="fk_bookings_payment_intent_id_payments",
+            deferrable=True,
+            initially="DEFERRED",
+        )
+    )
     qr_credential_id: Mapped[uuid.UUID | None]  # FK to qr_credentials from Gate 6
     reserved_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

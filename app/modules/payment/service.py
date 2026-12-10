@@ -1,0 +1,917 @@
+"""Payment service (spec 8.7, 11): the only code that writes `payments`, `payment_events` and
+`ledger_entries` (spec 6.2 rule 1).
+
+The life of a booking payment:
+  1. `POST /bookings` opens it (`CREATED`) in the booking's own transaction
+     (`open_booking_payment`, passed to the Booking module by its router).
+  2. `POST /payments/intents` asks the provider for a checkout (`PENDING`). The provider is
+     called with no transaction open, and its answer is applied in a new one (spec 16.2).
+  3. The provider's signed webhook moves it on (`AUTHORIZED`, `CAPTURED` or `FAILED`), only
+     along legal transitions; a repeated event is a no-op (PAY-R2/R3) and an event that would
+     move it backwards is stored as `OUT_OF_ORDER` and changes nothing (spec 11.3).
+  4. Capture writes the ledger entries and a `payment.captured` event. Right after the commit,
+     the webhook request confirms the booking (`settle_now`); if that fails, the outbox
+     handler retries it, and the reconciliation job catches anything still unsettled
+     (PAY-R4). A booking that can no longer be had is refunded in full (spec 9.1).
+Refunds are `REFUND` payments linked to the original (PAY-R5), requested in the transaction
+that decides them and paid out by the provider afterwards (`pay_refund`, the refund job).
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any, Literal
+
+from sqlalchemy import ColumnElement, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.core import audit, clock, idempotency, outbox
+from app.core.audit import RequestMeta
+from app.core.auth import Capability, Principal
+from app.core.errors import AppError
+from app.core.logging import get_logger
+from app.core.metrics import PAYMENT_WEBHOOKS, PAYMENTS_SETTLED
+from app.core.outbox import backoff
+from app.modules.booking import service as booking_service
+from app.modules.payment import ledger
+from app.modules.payment.models import LedgerEntry, Payment, PaymentEvent
+from app.modules.payment.providers.base import (
+    InvalidPayload,
+    InvalidSignature,
+    PaymentProvider,
+    ProviderError,
+    ProviderEvent,
+)
+from app.modules.payment.providers.mock import MockGateway, MockOutcome
+from app.modules.payment.schemas import (
+    AdminRefundRequest,
+    MockGatewayDelivery,
+    MockGatewayResponse,
+    PaymentIntentResponse,
+    PaymentPage,
+    PaymentResponse,
+    PaymentStatus,
+    PaymentType,
+)
+
+log = get_logger("app.payment")
+
+# Outbox topics (ids and amounts only).
+PAYMENT_AUTHORIZED = "payment.authorized"
+PAYMENT_CAPTURED = "payment.captured"
+PAYMENT_FAILED = "payment.failed"
+PAYMENT_REFUNDED = "payment.refunded"
+REFUND_SCOPE = "payment.refund"
+
+PaymentPolicy = Literal["capture_on_success", "authorize_then_capture"]
+
+# Provider-driven transitions of BOOKING and PENALTY payments (spec 11.3 step 4). Refunds
+# move CAPTURED -> PARTIALLY_REFUNDED -> REFUNDED as they are paid out.
+TRANSITIONS: dict[str, frozenset[str]] = {
+    "CREATED": frozenset({"PENDING", "AUTHORIZED", "CAPTURED", "FAILED"}),
+    "PENDING": frozenset({"AUTHORIZED", "CAPTURED", "FAILED"}),
+    "AUTHORIZED": frozenset({"CAPTURED"}),
+    "CAPTURED": frozenset({"PARTIALLY_REFUNDED", "REFUNDED"}),
+    "PARTIALLY_REFUNDED": frozenset({"REFUNDED"}),
+    "FAILED": frozenset(),
+    "REFUNDED": frozenset(),
+}
+EVENT_STATUS: dict[str, str] = {
+    "authorized": "AUTHORIZED",
+    "captured": "CAPTURED",
+    "failed": "FAILED",
+}
+REFUNDABLE = frozenset({"CAPTURED", "PARTIALLY_REFUNDED"})
+# How long reconciliation leaves a settled-looking payment to the webhook request and the
+# outbox handler before it steps in.
+SETTLE_GRACE = timedelta(seconds=30)
+RECONCILE_RETRY = timedelta(minutes=5)
+REFUND_LEASE = timedelta(minutes=2)  # a refund claimed by a worker that died is retried then
+MAX_REFUND_ATTEMPTS = 5
+
+
+@dataclass(frozen=True)
+class WebhookResult:
+    status: Literal["applied", "duplicate", "ignored"]
+    payment_id: uuid.UUID
+    settle: bool  # the booking should be confirmed now
+
+
+@dataclass(frozen=True)
+class CreatedRefund:
+    status_code: int
+    body: dict[str, Any]
+    replayed: bool
+
+
+# ---------- errors ----------
+
+
+def _not_found() -> AppError:
+    return AppError("NOT_FOUND", "That payment does not exist.", 404)
+
+
+def provider_unavailable() -> AppError:
+    return AppError(
+        "PROVIDER_UNAVAILABLE",
+        "The payment provider could not be reached. Please try again shortly.",
+        503,
+    )
+
+
+def _not_payable(status: str) -> AppError:
+    message = (
+        "The hold on this booking has ended, so it can no longer be paid. Book again."
+        if status in {"PENDING", "EXPIRED"}
+        else f"A {status.lower().replace('_', ' ')} booking cannot be paid."
+    )
+    return AppError("INVALID_TRANSITION", message, 409, {"status": status})
+
+
+# ---------- small helpers ----------
+
+
+def _lock(session: Session, payment_id: uuid.UUID) -> Payment | None:
+    return session.get(Payment, payment_id, with_for_update=True, populate_existing=True)
+
+
+def _record(
+    session: Session,
+    payment: Payment,
+    event_type: str,
+    from_status: str | None,
+    to_status: str | None,
+    *,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    """A change made by ParkEase itself (PAY-R6): an `internal:` event id."""
+    session.add(
+        PaymentEvent(
+            payment_id=payment.id,
+            provider=payment.provider,
+            provider_event_id=f"internal:{uuid.uuid4()}",
+            event_type=event_type,
+            from_status=from_status,
+            to_status=to_status,
+            raw_payload=payload,
+            created_at=clock.now(),
+        )
+    )
+
+
+def _set_status(session: Session, payment: Payment, target: str, event_type: str) -> None:
+    _record(session, payment, event_type, payment.status, target)
+    payment.status = target
+    payment.updated_at = clock.now()
+
+
+def _post(
+    session: Session,
+    entries: list[ledger.Entry],
+    *,
+    payment_id: uuid.UUID,
+    booking_id: uuid.UUID,
+    ref: str,
+) -> None:
+    now = clock.now()
+    for entry in entries:
+        session.add(
+            LedgerEntry(
+                payment_id=payment_id,
+                booking_id=booking_id,
+                account=entry.account,
+                entry_type=entry.entry_type,
+                amount_paise=entry.amount_paise,
+                ref=ref,
+                created_at=now,
+            )
+        )
+
+
+def _refund_total(session: Session, original_id: uuid.UUID, *, paid_only: bool) -> int:
+    """Refunds of a payment: paid out only, or everything not failed (paid or on its way)."""
+    conditions: list[ColumnElement[bool]] = [
+        Payment.original_payment_id == original_id,
+        Payment.payment_type == "REFUND",
+    ]
+    conditions.append(Payment.status == "REFUNDED" if paid_only else Payment.status != "FAILED")
+    total = session.scalar(
+        select(func.coalesce(func.sum(Payment.amount_paise), 0)).where(*conditions)
+    )
+    return int(total or 0)
+
+
+def _booking_payment(
+    session: Session, booking_id: uuid.UUID, *, lock: bool = False
+) -> Payment | None:
+    statement = select(Payment).where(
+        Payment.booking_id == booking_id, Payment.payment_type == "BOOKING"
+    )
+    if lock:
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    return session.execute(statement).scalar_one_or_none()
+
+
+# ---------- responses ----------
+
+
+def _responses(session: Session, payments: list[Payment]) -> list[PaymentResponse]:
+    originals = [payment.id for payment in payments if payment.payment_type != "REFUND"]
+    refunded: dict[uuid.UUID, int] = {}
+    if originals:
+        rows = session.execute(
+            select(Payment.original_payment_id, func.sum(Payment.amount_paise))
+            .where(Payment.original_payment_id.in_(originals), Payment.status == "REFUNDED")
+            .group_by(Payment.original_payment_id)
+        ).all()
+        refunded = {row[0]: int(row[1]) for row in rows if row[0] is not None}
+    return [
+        PaymentResponse(
+            id=payment.id,
+            booking_id=payment.booking_id,
+            payment_type=payment.payment_type,
+            status=payment.status,
+            amount_paise=payment.amount_paise,
+            currency=payment.currency,
+            provider=payment.provider,
+            original_payment_id=payment.original_payment_id,
+            refunded_paise=refunded.get(payment.id, 0),
+            reason=payment.reason,
+            failure_reason=payment.failure_reason,
+            created_at=payment.created_at,
+            updated_at=payment.updated_at,
+        )
+        for payment in payments
+    ]
+
+
+# ---------- opening a booking's payment (spec 10 step 5) ----------
+
+
+def open_booking_payment(
+    session: Session,
+    *,
+    provider: str,
+    payment_id: uuid.UUID,
+    booking_id: uuid.UUID,
+    user_id: uuid.UUID,
+    amount_paise: int,
+    currency: str,
+) -> None:
+    """The booking's payment, `CREATED` in the booking's own transaction, with the id the
+    booking row already carries. Its idempotency key (`booking:<id>`) is also what the
+    provider sees, so an intent is never created twice."""
+    now = clock.now()
+    payment = Payment(
+        id=payment_id,
+        booking_id=booking_id,
+        user_id=user_id,
+        amount_paise=amount_paise,
+        currency=currency,
+        payment_type="BOOKING",
+        provider=provider,
+        status="CREATED",
+        idempotency_key=f"booking:{booking_id}",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(payment)
+    session.flush()
+    _record(session, payment, "created", None, "CREATED")
+
+
+# ---------- intents (PAY-F1/F2) ----------
+
+
+def _intent(
+    payment: Payment, terms: booking_service.PaymentTerms, mock_gateway: bool
+) -> PaymentIntentResponse:
+    return PaymentIntentResponse(
+        payment_id=payment.id,
+        booking_id=payment.booking_id,
+        status=payment.status,
+        amount_paise=payment.amount_paise,
+        currency=payment.currency,
+        provider=payment.provider,
+        provider_transaction_id=payment.provider_transaction_id,
+        checkout_url=payment.checkout_url,
+        reserved_until=terms.reserved_until if terms.status == "PENDING" else None,
+        mock_gateway=mock_gateway and payment.provider == "mock",
+    )
+
+
+def create_intent(
+    session: Session,
+    principal: Principal,
+    provider: PaymentProvider,
+    booking_id: uuid.UUID,
+    *,
+    mock_gateway: bool,
+) -> PaymentIntentResponse:
+    """Start paying the caller's booking, or return the payment already started. A booking
+    that is already paid returns its payment; one whose hold has ended cannot be paid."""
+    terms = booking_service.payment_terms(session, booking_id)
+    if terms.user_id != principal.user_id:
+        raise AppError("NOT_FOUND", "That booking does not exist.", 404)
+    payment = _booking_payment(session, booking_id)
+    if payment is None:
+        raise _not_payable(terms.status)
+    if payment.status not in {"CREATED", "PENDING"}:  # paid, or failed: the page shows it
+        response = _intent(payment, terms, mock_gateway)
+        session.rollback()
+        return response
+    if (
+        terms.status != "PENDING"
+        or terms.reserved_until is None
+        or terms.reserved_until <= clock.now()
+    ):
+        raise _not_payable(terms.status)
+    if payment.status == "PENDING":
+        response = _intent(payment, terms, mock_gateway)
+        session.rollback()
+        return response
+
+    payment_id, key = payment.id, payment.idempotency_key
+    amount, currency = payment.amount_paise, payment.currency
+    session.rollback()  # no transaction while the provider works (spec 16.2)
+    try:
+        intent = provider.create_intent(
+            amount_paise=amount,
+            currency=currency,
+            reference=str(booking_id),
+            idempotency_key=key,
+            metadata={"booking_id": str(booking_id), "payment_id": str(payment_id)},
+        )
+    except ProviderError:
+        log.warning("payment.intent_failed", payment_id=str(payment_id), provider=provider.name)
+        raise provider_unavailable() from None
+    locked = _lock(session, payment_id)
+    if locked is None:  # payments are never deleted
+        raise RuntimeError(f"payment {payment_id} disappeared")
+    if locked.status == "CREATED":
+        locked.provider_transaction_id = intent.provider_transaction_id
+        locked.checkout_url = intent.checkout_url
+        _set_status(session, locked, "PENDING", "intent_created")
+    response = _intent(locked, terms, mock_gateway)
+    session.commit()
+    log.info("payment.intent_created", payment_id=str(payment_id), provider=provider.name)
+    return response
+
+
+# ---------- webhooks (spec 11.3, PAY-R1..R4) ----------
+
+
+def _target(payment: Payment, event: ProviderEvent) -> tuple[str | None, str | None]:
+    """The status the event moves the payment to, or None; and an anomaly to record."""
+    if payment.payment_type == "REFUND" or event.type == "refunded":
+        return None, None  # recorded only: refunds settle from the provider's answer (D49)
+    if event.amount_paise != payment.amount_paise or event.currency != payment.currency:
+        return None, "AMOUNT_MISMATCH"
+    target = EVENT_STATUS[event.type]
+    if target == payment.status:
+        return None, None
+    if target not in TRANSITIONS[payment.status]:
+        return None, "OUT_OF_ORDER"
+    return target, None
+
+
+def handle_webhook(
+    session: Session,
+    provider: PaymentProvider,
+    headers: dict[str, str],
+    body: bytes,
+    *,
+    policy: PaymentPolicy,
+) -> WebhookResult:
+    """Verify, de-duplicate and apply one provider event in one transaction."""
+    try:
+        event = provider.verify_webhook(headers=headers, body=body)
+    except InvalidSignature:
+        PAYMENT_WEBHOOKS.labels(provider.name, "rejected").inc()
+        log.warning("payment.webhook_rejected", provider=provider.name, reason="signature")
+        raise AppError("INVALID_SIGNATURE", "The webhook signature is not valid.", 401) from None
+    except InvalidPayload:
+        PAYMENT_WEBHOOKS.labels(provider.name, "rejected").inc()
+        log.warning("payment.webhook_rejected", provider=provider.name, reason="payload")
+        raise AppError("VALIDATION_ERROR", "The webhook body is not a valid event.", 400) from None
+
+    payment = session.execute(
+        select(Payment)
+        .where(
+            Payment.provider == provider.name,
+            Payment.provider_transaction_id == event.provider_transaction_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if payment is None:  # 404, so the provider delivers it again later
+        session.rollback()
+        PAYMENT_WEBHOOKS.labels(provider.name, "unknown").inc()
+        log.warning("payment.webhook_unknown_transaction", provider=provider.name)
+        raise AppError("NOT_FOUND", "No payment has that transaction id.", 404)
+
+    current = payment.status
+    target, anomaly = _target(payment, event)
+    stored = session.execute(
+        pg_insert(PaymentEvent)
+        .values(
+            payment_id=payment.id,
+            provider=provider.name,
+            provider_event_id=event.provider_event_id,
+            event_type=event.type,
+            from_status=current,
+            to_status=target or current,
+            raw_payload=event.payload,
+            anomaly=anomaly,
+            created_at=clock.now(),
+        )
+        .on_conflict_do_nothing(constraint="uq_payment_events_provider_event")
+        .returning(PaymentEvent.id)
+    ).scalar_one_or_none()
+    payment_id = payment.id
+    if stored is None:  # the same event again (PAY-R2/R3)
+        session.rollback()
+        PAYMENT_WEBHOOKS.labels(provider.name, "duplicate").inc()
+        log.info("payment.webhook_duplicate", payment_id=str(payment_id), type=event.type)
+        return WebhookResult("duplicate", payment_id, settle=False)
+    if target is None:
+        session.commit()
+        PAYMENT_WEBHOOKS.labels(provider.name, "anomaly" if anomaly else "ignored").inc()
+        log.info(
+            "payment.webhook_ignored",
+            payment_id=str(payment_id),
+            type=event.type,
+            status=current,
+            anomaly=anomaly,
+        )
+        return WebhookResult("ignored", payment_id, settle=False)
+
+    payment.status = target
+    payment.updated_at = clock.now()
+    settle = _apply(session, payment, target, event, policy)
+    session.commit()
+    PAYMENT_WEBHOOKS.labels(provider.name, "applied").inc()
+    log.info("payment.status_changed", payment_id=str(payment_id), from_=current, to=target)
+    return WebhookResult("applied", payment_id, settle=settle)
+
+
+def _ids(payment: Payment) -> dict[str, Any]:
+    return {
+        "payment_id": str(payment.id),
+        "booking_id": str(payment.booking_id),
+        "user_id": str(payment.user_id),
+        "amount_paise": payment.amount_paise,
+    }
+
+
+def _apply(
+    session: Session, payment: Payment, target: str, event: ProviderEvent, policy: PaymentPolicy
+) -> bool:
+    """What a new status means; True when the booking should now be confirmed (BOOK-R4)."""
+    if payment.payment_type != "BOOKING":
+        return False
+    now = clock.now()
+    if target == "CAPTURED":
+        terms = booking_service.payment_terms(session, payment.booking_id)
+        _post(
+            session,
+            ledger.capture(payment.amount_paise, terms.commission_bps, terms.host_id),
+            payment_id=payment.id,
+            booking_id=payment.booking_id,
+            ref="capture",
+        )
+        outbox.publish(session, PAYMENT_CAPTURED, _ids(payment))
+        PAYMENTS_SETTLED.labels("BOOKING", "CAPTURED").inc()
+        payment.next_retry_at = now + SETTLE_GRACE
+        return True
+    if target == "AUTHORIZED" and policy == "authorize_then_capture":
+        outbox.publish(session, PAYMENT_AUTHORIZED, _ids(payment))
+        payment.next_retry_at = now + SETTLE_GRACE
+        return True
+    if target == "FAILED":
+        payment.failure_reason = event.failure_reason or "failed"
+        booking_service.fail_from_payment(session, payment.booking_id)  # frees the space
+        outbox.publish(session, PAYMENT_FAILED, _ids(payment))
+        PAYMENTS_SETTLED.labels("BOOKING", "FAILED").inc()
+    return False
+
+
+# ---------- confirming the booking (spec 11.3 steps 6-7, PAY-R4) ----------
+
+
+def _settle(session: Session, payment: Payment) -> Payment | None:
+    """Confirm the payment's booking (idempotent); when it can no longer be had, request a
+    full refund, which is returned. In the caller's transaction, `payment` locked."""
+    outcome = booking_service.confirm_from_payment(session, payment.booking_id, payment.id)
+    refund: Payment | None = None
+    if outcome == "not_available" and payment.status in REFUNDABLE:
+        remaining = payment.amount_paise - _refund_total(session, payment.id, paid_only=False)
+        if remaining > 0:
+            refund = _request_refund(
+                session,
+                payment,
+                remaining,
+                reason="booking_unavailable",
+                key=f"refund:unavailable:{payment.id}",
+            )
+    # Not captured yet (authorize_then_capture): nothing to return; settled again on capture.
+    _record(session, payment, f"booking_{outcome}", payment.status, payment.status)
+    payment.next_retry_at = None
+    log.info("payment.settled", payment_id=str(payment.id), outcome=outcome)
+    return refund
+
+
+def settle_now(session: Session, provider: PaymentProvider, payment_id: uuid.UUID) -> None:
+    """Right after a webhook's commit: confirm the booking, and pay out any refund."""
+    payment = _lock(session, payment_id)
+    if payment is None or payment.next_retry_at is None:  # already settled
+        session.rollback()
+        return
+    refund = _settle(session, payment)
+    refund_id = refund.id if refund is not None else None
+    session.commit()
+    if refund_id is not None:
+        pay_refund(session, provider, refund_id)
+
+
+def settle_from_event(session: Session, payment_id: uuid.UUID) -> None:
+    """The `payment.captured` / `payment.authorized` outbox handler: the retry when the
+    webhook request could not confirm the booking. No commit (the dispatcher commits)."""
+    payment = _lock(session, payment_id)
+    if payment is not None and payment.next_retry_at is not None:
+        _settle(session, payment)
+
+
+def reconcile(session: Session, *, batch: int = 100) -> int:
+    """The reconciliation job (spec 11.3 step 7): payments that reached capture (or
+    authorization) some time ago and whose booking is still not settled."""
+    due = session.execute(
+        select(Payment)
+        .where(Payment.payment_type == "BOOKING", Payment.next_retry_at <= clock.now())
+        .order_by(Payment.next_retry_at, Payment.id)
+        .limit(batch)
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    ).scalars()
+    count = 0
+    for payment in list(due):
+        try:
+            with session.begin_nested():
+                _settle(session, payment)
+        except Exception:  # one bad row must not stop the others
+            log.exception("payment.reconcile_failed", payment_id=str(payment.id))
+            payment.next_retry_at = clock.now() + RECONCILE_RETRY
+            continue
+        count += 1
+    if count:
+        log.info("payment.reconciled", count=count)
+    return count
+
+
+# ---------- refunds (spec 11.4, PAY-F6, PAY-R5) ----------
+
+
+def _request_refund(
+    session: Session, original: Payment, amount_paise: int, *, reason: str, key: str
+) -> Payment:
+    """A REFUND payment for `amount_paise` of `original` (locked by the caller), paid out
+    later. Never more than was captured, counting refunds already requested (PAY-R5). The
+    same key returns the refund already requested."""
+    existing = session.execute(
+        select(Payment).where(Payment.idempotency_key == key)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return existing
+    if original.payment_type != "BOOKING":
+        raise AppError("VALIDATION_ERROR", "Only booking payments can be refunded.", 422)
+    if original.status not in REFUNDABLE:
+        raise AppError(
+            "INVALID_TRANSITION",
+            "Only a captured payment can be refunded.",
+            409,
+            {"status": original.status},
+        )
+    committed = _refund_total(session, original.id, paid_only=False)
+    if committed + amount_paise > original.amount_paise:
+        raise AppError(
+            "REFUND_EXCEEDS_CAPTURED",
+            "Refunds cannot add up to more than the amount captured.",
+            409,
+            {
+                "captured_paise": original.amount_paise,
+                "already_refunded_paise": committed,
+                "requested_paise": amount_paise,
+            },
+        )
+    now = clock.now()
+    refund = Payment(
+        id=uuid.uuid4(),
+        booking_id=original.booking_id,
+        user_id=original.user_id,
+        amount_paise=amount_paise,
+        currency=original.currency,
+        payment_type="REFUND",
+        provider=original.provider,
+        status="CREATED",
+        idempotency_key=key,
+        original_payment_id=original.id,
+        reason=reason,
+        next_retry_at=now,  # due at once
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(refund)
+    session.flush()
+    _record(session, refund, "refund_requested", None, "CREATED", payload={"reason": reason})
+    log.info("payment.refund_requested", refund_id=str(refund.id), reason=reason)
+    return refund
+
+
+def refund_cancelled_booking(
+    session: Session, booking_id: uuid.UUID, refund_paise: int
+) -> Payment | None:
+    """The `booking.cancelled` handler: request the refund the booking's policy allows
+    (BOOK-R7; LIST-R4 cancellations refund in full). Idempotent. No commit."""
+    if refund_paise <= 0:
+        return None
+    payment = _booking_payment(session, booking_id, lock=True)
+    if payment is None or payment.status not in REFUNDABLE:
+        log.warning("payment.refund_skipped", booking_id=str(booking_id), reason="not_captured")
+        return None
+    remaining = payment.amount_paise - _refund_total(session, payment.id, paid_only=False)
+    amount = min(refund_paise, remaining)
+    if amount <= 0:
+        return None
+    return _request_refund(
+        session, payment, amount, reason="booking_cancelled", key=f"refund:cancel:{booking_id}"
+    )
+
+
+@dataclass(frozen=True)
+class _Claim:
+    refund_id: uuid.UUID
+    provider_transaction_id: str
+    amount_paise: int
+    idempotency_key: str
+
+
+def _claim_refunds(
+    session: Session, *, only: uuid.UUID | None = None, batch: int = 20
+) -> list[_Claim]:
+    """Take due refunds for this worker (a lease, so a refund whose worker dies is retried
+    later), and commit: the provider is called with no transaction open."""
+    now = clock.now()
+    statement = select(Payment).where(
+        Payment.payment_type == "REFUND",
+        Payment.status.in_(("CREATED", "PENDING")),
+        Payment.next_retry_at <= now,
+    )
+    if only is not None:
+        statement = statement.where(Payment.id == only)
+    refunds = session.execute(
+        statement.order_by(Payment.next_retry_at, Payment.id)
+        .limit(batch)
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    ).scalars()
+    claims: list[_Claim] = []
+    for refund in list(refunds):
+        original = session.get(Payment, refund.original_payment_id)
+        if original is None or original.provider_transaction_id is None:
+            raise RuntimeError(f"refund {refund.id} has no captured original")
+        if refund.status == "CREATED":
+            _set_status(session, refund, "PENDING", "refund_started")
+        refund.retry_count += 1
+        refund.next_retry_at = now + REFUND_LEASE
+        claims.append(
+            _Claim(
+                refund.id,
+                original.provider_transaction_id,
+                refund.amount_paise,
+                refund.idempotency_key,
+            )
+        )
+    session.commit()
+    return claims
+
+
+def _pay(session: Session, provider: PaymentProvider, claim: _Claim) -> bool:
+    try:
+        result = provider.refund(
+            provider_transaction_id=claim.provider_transaction_id,
+            amount_paise=claim.amount_paise,
+            idempotency_key=claim.idempotency_key,
+        )
+    except ProviderError:
+        result = None
+    refund = _lock(session, claim.refund_id)
+    if refund is None or refund.status != "PENDING":  # finished elsewhere meanwhile
+        session.rollback()
+        return False
+    if result is None:
+        if refund.retry_count >= MAX_REFUND_ATTEMPTS:
+            refund.failure_reason = "provider_unavailable"
+            refund.next_retry_at = None
+            _set_status(session, refund, "FAILED", "refund_failed")
+            PAYMENTS_SETTLED.labels("REFUND", "FAILED").inc()
+            log.error("payment.refund_failed", refund_id=str(refund.id))  # an admin must act
+        else:
+            refund.next_retry_at = clock.now() + backoff(refund.retry_count, base_seconds=30)
+            _record(session, refund, "refund_retry_scheduled", "PENDING", "PENDING")
+            log.warning(
+                "payment.refund_retry", refund_id=str(refund.id), attempt=refund.retry_count
+            )
+        session.commit()
+        return False
+    _complete_refund(session, refund, result.provider_refund_id)
+    session.commit()
+    return True
+
+
+def _complete_refund(session: Session, refund: Payment, provider_refund_id: str) -> None:
+    """The provider returned the money: the refund is REFUNDED, the original is partly or
+    fully refunded, and the ledger takes it back from the host and the commission."""
+    original = _lock(session, refund.original_payment_id) if refund.original_payment_id else None
+    if original is None:
+        raise RuntimeError(f"refund {refund.id} has no original")
+    refunded_before = _refund_total(session, original.id, paid_only=True)
+    refund.provider_transaction_id = provider_refund_id
+    refund.next_retry_at = None
+    _set_status(session, refund, "REFUNDED", "refund_succeeded")
+    refunded = refunded_before + refund.amount_paise
+    target = "REFUNDED" if refunded >= original.amount_paise else "PARTIALLY_REFUNDED"
+    if target != original.status:
+        _set_status(session, original, target, "refunded")
+    terms = booking_service.payment_terms(session, original.booking_id)
+    _post(
+        session,
+        ledger.refund(
+            amount_paise=original.amount_paise,
+            commission_bps=terms.commission_bps,
+            refunded_before_paise=refunded_before,
+            refund_paise=refund.amount_paise,
+            host_id=terms.host_id,
+            completed=terms.status == "COMPLETED",
+        ),
+        payment_id=refund.id,
+        booking_id=original.booking_id,
+        ref="refund",
+    )
+    outbox.publish(
+        session,
+        PAYMENT_REFUNDED,
+        {**_ids(refund), "original_payment_id": str(original.id)},
+    )
+    PAYMENTS_SETTLED.labels("REFUND", "REFUNDED").inc()
+    log.info("payment.refunded", refund_id=str(refund.id), original_status=original.status)
+
+
+def pay_refund(session: Session, provider: PaymentProvider, refund_id: uuid.UUID) -> bool:
+    """Pay one refund out now (after the request that created it committed). If the provider
+    fails, the refund job retries it."""
+    claims = _claim_refunds(session, only=refund_id, batch=1)
+    return bool(claims) and _pay(session, provider, claims[0])
+
+
+def process_refunds(session: Session, provider: PaymentProvider, *, batch: int = 20) -> int:
+    """The refund job: pay out due refunds. Commits as it goes (claim, then one transaction
+    per provider answer), so no transaction is open while the provider works."""
+    return sum(_pay(session, provider, claim) for claim in _claim_refunds(session, batch=batch))
+
+
+def admin_refund(
+    session: Session,
+    principal: Principal,
+    provider: PaymentProvider,
+    payment_id: uuid.UUID,
+    data: AdminRefundRequest,
+    idempotency_key: str | None,
+    meta: RequestMeta,
+) -> CreatedRefund:
+    """ADMIN-F6: refund part or all of a payment, audited. `Idempotency-Key` required."""
+    key = idempotency.check_key(idempotency_key)
+    scope = f"{REFUND_SCOPE}:{principal.user_id}"
+    request_hash = idempotency.fingerprint(
+        {"payment_id": str(payment_id), **data.model_dump(mode="json")}
+    )
+    stored = idempotency.begin(session, scope, key, request_hash)
+    if stored is not None:
+        session.rollback()
+        return CreatedRefund(stored.status_code, stored.body, replayed=True)
+    original = _lock(session, payment_id)
+    if original is None or original.payment_type == "REFUND":
+        raise _not_found()
+    refund = _request_refund(
+        session,
+        original,
+        data.amount_paise,
+        reason=data.reason,
+        key=f"refund:admin:{principal.user_id}:{key}",
+    )
+    audit.record(
+        session,
+        action="payment.refund",
+        entity_type="payment",
+        entity_id=original.id,
+        actor_id=principal.user_id,
+        actor_role=principal.role_for(Capability.ADMINISTER),
+        meta=meta,
+        before={"status": original.status},
+        after={
+            "refund_id": str(refund.id),
+            "amount_paise": data.amount_paise,
+            "reason": data.reason,
+        },
+    )
+    refund_id = refund.id
+    idempotency.finish(
+        session, scope, key, 201, _responses(session, [refund])[0].model_dump(mode="json")
+    )
+    session.commit()
+    pay_refund(session, provider, refund_id)
+    # Store the refund as it now stands, so a retry with the key gets this same answer.
+    refund_now = session.get(Payment, refund_id, populate_existing=True)
+    if refund_now is None:
+        raise RuntimeError(f"refund {refund_id} disappeared")
+    body = _responses(session, [refund_now])[0].model_dump(mode="json")
+    idempotency.finish(session, scope, key, 201, body)
+    session.commit()
+    return CreatedRefund(201, body, replayed=False)
+
+
+# ---------- reading (PAY-F4, PAY-F8) ----------
+
+
+def get_payment(session: Session, principal: Principal, payment_id: uuid.UUID) -> PaymentResponse:
+    payment = session.get(Payment, payment_id)
+    if payment is None or (
+        payment.user_id != principal.user_id and not principal.can(Capability.ADMINISTER)
+    ):
+        raise _not_found()
+    response = _responses(session, [payment])[0]
+    session.rollback()  # read-only
+    return response
+
+
+def list_my_payments(
+    session: Session,
+    principal: Principal,
+    payment_type: PaymentType | None,
+    status: PaymentStatus | None,
+    limit: int,
+    offset: int,
+) -> PaymentPage:
+    conditions: list[ColumnElement[bool]] = [Payment.user_id == principal.user_id]
+    if payment_type is not None:
+        conditions.append(Payment.payment_type == payment_type)
+    if status is not None:
+        conditions.append(Payment.status == status)
+    payments = list(
+        session.execute(
+            select(Payment)
+            .where(*conditions)
+            .order_by(Payment.created_at.desc(), Payment.id)
+            .limit(limit)
+            .offset(offset)
+        ).scalars()
+    )
+    total = session.scalar(select(func.count()).select_from(Payment).where(*conditions)) or 0
+    page = PaymentPage(items=_responses(session, payments), limit=limit, offset=offset, total=total)
+    session.rollback()  # read-only
+    return page
+
+
+# ---------- the dev-only mock gateway (spec 11.2) ----------
+
+
+def complete_mock_payment(
+    session: Session, gateway: MockGateway, provider_transaction_id: str, outcome: MockOutcome
+) -> MockGatewayResponse:
+    """Act as the provider's payment page: report `outcome` through signed webhooks."""
+    payment = session.execute(
+        select(Payment).where(
+            Payment.provider == "mock",
+            Payment.provider_transaction_id == provider_transaction_id,
+        )
+    ).scalar_one_or_none()
+    if payment is None:
+        raise _not_found()
+    amount, currency = payment.amount_paise, payment.currency
+    session.rollback()  # the webhooks are separate requests
+    try:
+        deliveries = gateway.complete(
+            provider_transaction_id=provider_transaction_id,
+            amount_paise=amount,
+            currency=currency,
+            outcome=outcome,
+        )
+    except ProviderError:
+        raise provider_unavailable() from None
+    return MockGatewayResponse(
+        outcome=outcome,
+        deliveries=[
+            MockGatewayDelivery(event_id=d.event_id, type=d.type, status_code=d.status_code)
+            for d in deliveries
+        ],
+    )

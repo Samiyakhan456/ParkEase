@@ -1,0 +1,28 @@
+"""Outbox handlers of the Payment module (registered by the worker). They run inside the
+dispatcher's transaction and are idempotent."""
+
+import uuid
+
+from sqlalchemy.orm import Session
+
+from app.core.outbox import Event, HandlerRegistry
+from app.modules.booking import service as booking_service
+from app.modules.payment import service
+
+
+def _settle(session: Session, event: Event) -> None:
+    """PAY-R4: confirm the booking if the webhook request could not (spec 11.3 step 6)."""
+    service.settle_from_event(session, uuid.UUID(event.payload["payment_id"]))
+
+
+def _booking_cancelled(session: Session, event: Event) -> None:
+    """Refund what the cancelled booking's policy allows (BOOK-R7, LIST-R4)."""
+    service.refund_cancelled_booking(
+        session, uuid.UUID(event.payload["booking_id"]), int(event.payload.get("refund_paise", 0))
+    )
+
+
+def register(registry: HandlerRegistry) -> None:
+    registry.register(service.PAYMENT_CAPTURED, _settle)
+    registry.register(service.PAYMENT_AUTHORIZED, _settle)
+    registry.register(booking_service.BOOKING_CANCELLED, _booking_cancelled)

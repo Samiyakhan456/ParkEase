@@ -25,25 +25,33 @@ def test_the_project_keeps_every_import_contract() -> None:
     assert "0 broken" in result.stdout
 
 
-def test_only_the_booking_module_changes_bookings_BOOK_R1() -> None:
-    """BOOK-R1: only app.modules.booking imports the booking models, and no other code writes
-    the booking tables with SQL. Other modules go through `booking.service`."""
+def _only_owner_writes(module: str, tables: tuple[str, ...]) -> None:
+    """Only app.modules.<module> imports its models, and no other code writes its tables with
+    SQL: everyone else goes through `<module>.service` (spec 6.2 rule 1)."""
     graph = grimp.build_graph("app", cache_dir=None)
+    package = f"app.modules.{module}"
     outside = {
-        module
-        for model in ("app.modules.booking.models",)
-        for module in graph.find_modules_that_directly_import(model)
-        if not module.startswith("app.modules.booking")
+        importer
+        for importer in graph.find_modules_that_directly_import(f"{package}.models")
+        if not importer.startswith(package)
     }
     assert outside == set()
-    writes = re.compile(r"\b(UPDATE|INSERT INTO|DELETE FROM)\s+(bookings|booking_status_history)\b")
-    booking_package = ROOT / "app" / "modules" / "booking"
+    writes = re.compile(rf"\b(UPDATE|INSERT INTO|DELETE FROM)\s+({'|'.join(tables)})\b")
+    owner = ROOT / "app" / "modules" / module
     offenders = [
         str(path.relative_to(ROOT))
         for path in (ROOT / "app").rglob("*.py")
-        if not path.is_relative_to(booking_package) and writes.search(path.read_text())
+        if not path.is_relative_to(owner) and writes.search(path.read_text())
     ]
     assert offenders == []
+
+
+def test_only_the_booking_module_changes_bookings_BOOK_R1() -> None:
+    _only_owner_writes("booking", ("bookings", "booking_status_history"))
+
+
+def test_only_the_payment_module_writes_payments_and_the_ledger_PAY_R6() -> None:
+    _only_owner_writes("payment", ("payments", "payment_events", "ledger_entries"))
 
 
 @pytest.fixture

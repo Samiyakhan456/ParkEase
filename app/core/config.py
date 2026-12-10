@@ -18,6 +18,9 @@ MIN_PRODUCTION_SECRET_LENGTH = 32
 # A valid Fernet key, used only outside production when FIELD_ENCRYPTION_KEY is empty.
 # Production refuses it.
 DEVELOPMENT_FIELD_ENCRYPTION_KEY = "REMOVED-RETIRED-DEV-SECRET"
+# Signs the mock payment provider's webhooks outside production when MOCK_WEBHOOK_SECRET is
+# empty. Production refuses it.
+DEVELOPMENT_MOCK_WEBHOOK_SECRET = "REMOVED-RETIRED-DEV-SECRET"  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -39,6 +42,20 @@ class Settings(BaseSettings):
     # How often the worker expires lapsed booking holds (requests ignore them anyway).
     hold_expiry_interval_seconds: float = Field(30.0, gt=0)
     outbox_max_attempts: int = 10
+    # Payments (spec 11.3/11.4): how often the worker pays out requested refunds, and how
+    # often it reconciles captured payments whose booking was not confirmed.
+    refund_interval_seconds: float = Field(10.0, gt=0)
+    payment_reconcile_interval_seconds: float = Field(60.0, gt=0)
+
+    # Payments (spec 11). Only the mock provider exists (DECISIONS D46); its webhooks are
+    # signed with MOCK_WEBHOOK_SECRET. Under capture_on_success a booking is confirmed when
+    # the payment is captured; under authorize_then_capture, when it is authorized (BOOK-R4).
+    payment_provider: Literal["mock"] = "mock"
+    payment_policy: Literal["capture_on_success", "authorize_then_capture"] = "capture_on_success"
+    mock_webhook_secret: str = ""
+    mock_penalty_fail: bool = False  # the mock refuses saved-method charges (penalties, Gate 7)
+    # Where the API reaches itself: the mock gateway posts its signed webhooks here.
+    internal_api_url: str = "http://127.0.0.1:8000"
 
     # Identity (spec 2.3: access token 15 minutes, refresh token 7 days).
     jwt_secret: str = ""
@@ -110,6 +127,18 @@ class Settings(BaseSettings):
             )
         if self.is_production and DEVELOPMENT_FIELD_ENCRYPTION_KEY in keys:
             raise ValueError("FIELD_ENCRYPTION_KEY must not be the development key in production")
+        if self.is_production:
+            if (
+                len(self.mock_webhook_secret) < MIN_PRODUCTION_SECRET_LENGTH
+                or "change-me" in self.mock_webhook_secret
+                or self.mock_webhook_secret == DEVELOPMENT_MOCK_WEBHOOK_SECRET
+            ):
+                raise ValueError(
+                    "MOCK_WEBHOOK_SECRET must be set to a random value of at least "
+                    f"{MIN_PRODUCTION_SECRET_LENGTH} characters in production"
+                )
+        elif not self.mock_webhook_secret:
+            self.mock_webhook_secret = DEVELOPMENT_MOCK_WEBHOOK_SECRET
         if self.search_default_radius_m > self.search_max_radius_m:
             raise ValueError("SEARCH_DEFAULT_RADIUS_M must not exceed SEARCH_MAX_RADIUS_M")
         return self
@@ -121,6 +150,11 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.env == "production"
+
+    @property
+    def mock_gateway_enabled(self) -> bool:
+        """The dev-only mock gateway endpoints (spec 11.2)."""
+        return not self.is_production and self.payment_provider == "mock"
 
 
 def _is_fernet_key(key: str) -> bool:

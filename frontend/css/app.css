@@ -500,3 +500,31 @@
     animation: none;
   }
 }
+
+/* ---------- Shared by the sign-in and checkout pages (Gate 5) ---------- */
+button.pill-button {
+  padding: 0 var(--space-5);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.text-link {
+  color: var(--color-accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.text-link:hover {
+  color: var(--color-accent-strong);
+}
+
+.field__hint {
+  margin-top: 6px;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}

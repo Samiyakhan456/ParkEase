@@ -2,6 +2,7 @@
 codes here; every rule lives in service.py."""
 
 import uuid
+from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, status
@@ -13,6 +14,7 @@ from app.core.deps import (
     OptionalPrincipalDep,
     RateLimiterDep,
     SessionDep,
+    SettingsDep,
     require,
 )
 from app.core.rate_limit import Rule
@@ -28,6 +30,7 @@ from app.modules.booking.schemas import (
     QuoteRequest,
     QuoteResponse,
 )
+from app.modules.payment import service as payment_service
 
 router = APIRouter()
 
@@ -69,7 +72,8 @@ def quote(
     "/bookings",
     status_code=status.HTTP_201_CREATED,
     response_model=BookingResponse,
-    summary="Reserve a space: a PENDING booking that holds a slot until paid (BOOK-F1/F4)",
+    summary="Reserve a space: a PENDING booking that holds a slot until paid, with its "
+    "payment opened (BOOK-F1/F4, spec 10)",
     responses={409: {"description": "NO_AVAILABILITY"}, 422: {"description": "Invalid"}},
 )
 def create_booking(
@@ -78,10 +82,20 @@ def create_booking(
     session: SessionDep,
     limiter: RateLimiterDep,
     meta: MetaDep,
+    settings: SettingsDep,
     idempotency_key: IdempotencyKey = None,
 ) -> JSONResponse:
     limiter.enforce(CREATE_PER_USER, str(principal.user_id))
-    result = service.create_booking(session, principal, data, idempotency_key, meta)
+    result = service.create_booking(
+        session,
+        principal,
+        data,
+        idempotency_key,
+        meta,
+        open_payment=partial(
+            payment_service.open_booking_payment, provider=settings.payment_provider
+        ),
+    )
     headers = {"Idempotent-Replayed": "true"} if result.replayed else None
     return JSONResponse(result.body, status_code=result.status_code, headers=headers)
 

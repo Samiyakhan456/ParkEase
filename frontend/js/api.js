@@ -1,7 +1,8 @@
 // Fetch wrapper for the ParkEase API (spec 15.1).
 // Every failure becomes an ApiError carrying the API's error envelope
 // ({"error": {"code", "message", "details", "request_id"}}), so pages can show `message`.
-// Sign-in (bearer token, refresh, Idempotency-Key) arrives with the account pages.
+// Signed-in calls (apiAuthed) send the access token and refresh it once if it has expired.
+import { accessToken, refreshAccessToken } from './auth.js';
 
 const BASE = '/api/v1';
 const SEARCH_SESSION_KEY = 'parkease.search-session';
@@ -82,7 +83,7 @@ export async function apiGet(path, params = {}, { signal, searchSession = false 
   return send(buildUrl(path, params), { headers, signal });
 }
 
-// For public calls such as /bookings/quote; signed-in calls arrive with the account pages.
+// For public calls such as /bookings/quote and /auth/login.
 export async function apiPost(path, body, { signal } = {}) {
   return send(buildUrl(path, {}), {
     method: 'POST',
@@ -90,4 +91,42 @@ export async function apiPost(path, body, { signal } = {}) {
     body: JSON.stringify(body),
     signal,
   });
+}
+
+function signInNeeded() {
+  return new ApiError({ code: 'UNAUTHENTICATED', message: 'Please log in to continue.', status: 401 });
+}
+
+// A signed-in call. `headers` may add an Idempotency-Key. Throws ApiError 401 when the
+// visitor is not signed in (or their sign-in has ended), so pages can send them to log in.
+export async function apiAuthed(method, path, { body, params = {}, headers = {}, signal } = {}) {
+  let token = await accessToken();
+  if (!token) throw signInNeeded();
+  const attempt = (bearer) => send(buildUrl(path, params), {
+    method,
+    headers: {
+      Accept: 'application/json',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...headers,
+      Authorization: `Bearer ${bearer}`,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  });
+  try {
+    return await attempt(token);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) throw error;
+    token = await refreshAccessToken(token); // expired early, or revoked
+    if (!token) throw signInNeeded();
+    return attempt(token);
+  }
+}
+
+// A random key for an Idempotency-Key header (spec 10): the same key on a retry means the
+// server does the work once.
+export function newIdempotencyKey() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }

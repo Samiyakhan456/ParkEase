@@ -64,8 +64,18 @@ def test_listing_deactivation_reaches_the_booking_module_LIST_R4() -> None:
 
 
 def test_the_worker_schedules_reservation_expiry_BOOK_F10() -> None:
-    jobs = build_jobs(make_settings(hold_expiry_interval_seconds=12.5))
-    assert [(job.name, job.interval_seconds) for job in jobs] == [("booking.expire_holds", 12.5)]
+    jobs = build_jobs(
+        make_settings(
+            hold_expiry_interval_seconds=12.5,
+            refund_interval_seconds=7,
+            payment_reconcile_interval_seconds=45,
+        )
+    )
+    assert [(job.name, job.interval_seconds) for job in jobs] == [
+        ("booking.expire_holds", 12.5),
+        ("payment.process_refunds", 7),  # spec 11.4
+        ("payment.reconcile", 45),  # spec 11.3 step 7
+    ]
 
 
 def test_periodic_jobs_run_on_their_interval_and_survive_errors(

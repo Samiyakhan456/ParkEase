@@ -34,6 +34,10 @@ from app.modules.host.router import router as host_router
 from app.modules.identity import service as identity_service
 from app.modules.identity.router import router as identity_router
 from app.modules.listing.router import router as listing_router
+from app.modules.payment.dev_router import router as mock_gateway_router
+from app.modules.payment.providers import make_payment_provider
+from app.modules.payment.providers.mock import HttpWebhookSender
+from app.modules.payment.router import router as payment_router
 
 log = get_logger("app.main")
 
@@ -80,6 +84,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redis_client, nearby_ttl_seconds=settings.nearby_cache_ttl_seconds
     )
     app.state.geocoder = make_geocoder(settings)
+    app.state.payment_provider = make_payment_provider(settings)
+    # The mock gateway posts its webhooks to the API over HTTP, as a provider would.
+    app.state.webhook_sender = HttpWebhookSender(settings.internal_api_url)
     # Identity decides who a bearer token belongs to (core/deps.py calls this on each request).
     app.state.principal_loader = identity_service.load_principal
 
@@ -98,6 +105,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(geo_router, tags=["search"])
     api.include_router(availability_router, tags=["availability"])
     api.include_router(booking_router, tags=["bookings"])
+    api.include_router(payment_router, tags=["payments"])
+    if settings.mock_gateway_enabled:  # development and tests only (spec 11.2)
+        api.include_router(mock_gateway_router, tags=["development"])
     api.include_router(public_config_router)
     app.include_router(api)
 

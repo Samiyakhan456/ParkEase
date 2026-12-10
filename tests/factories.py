@@ -8,8 +8,9 @@ import math
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from geoalchemy2 import WKTElement
 from PIL import Image
@@ -22,6 +23,8 @@ from app.modules.host.models import Host
 from app.modules.identity.models import User, UserRole
 from app.modules.identity.passwords import hash_password
 from app.modules.listing.models import ParkingSpot, ParkingSpotImage
+from app.modules.payment.providers.base import ProviderEventType
+from app.modules.payment.providers.mock import SIGNATURE_HEADER, MockProvider
 
 PASSWORD = "correct-horse-battery-staple"  # test-only value
 _PASSWORD_HASH = hash_password(PASSWORD)
@@ -389,3 +392,73 @@ def insert_booking(
         )
         session.commit()
     return booking_id
+
+
+# ---------- payments ----------
+
+
+def mock_provider(client: TestClient) -> MockProvider:
+    return cast(MockProvider, cast(FastAPI, client.app).state.payment_provider)
+
+
+def signed_webhook(
+    provider: MockProvider,
+    event_type: ProviderEventType,
+    transaction_id: str,
+    amount_paise: int,
+    *,
+    currency: str = "INR",
+    event_id: str | None = None,
+    failure_reason: str | None = None,
+) -> tuple[bytes, dict[str, str]]:
+    """A webhook body signed as the mock provider signs it, and its headers."""
+    body = provider.event_body(
+        event_type,
+        provider_transaction_id=transaction_id,
+        amount_paise=amount_paise,
+        currency=currency,
+        event_id=event_id,
+        failure_reason=failure_reason,
+    )
+    return body, {SIGNATURE_HEADER: provider.sign(body), "Content-Type": "application/json"}
+
+
+def webhook(
+    client: TestClient,
+    event_type: ProviderEventType,
+    transaction_id: str,
+    amount_paise: int,
+    **options: Any,
+) -> Any:
+    """POST a signed mock webhook; returns the response."""
+    body, headers = signed_webhook(
+        mock_provider(client), event_type, transaction_id, amount_paise, **options
+    )
+    return client.post("/api/v1/webhooks/payments/mock", content=body, headers=headers)
+
+
+def start_payment(client: TestClient, headers: dict[str, str], booking_id: str) -> dict[str, Any]:
+    """POST /payments/intents for the booking; returns the intent."""
+    response = client.post(
+        "/api/v1/payments/intents", headers=headers, json={"booking_id": booking_id}
+    )
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def paid_booking(
+    client: TestClient,
+    headers: dict[str, str],
+    listing_id: uuid.UUID | str,
+    start: datetime,
+    end: datetime,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A booking paid in full through the real webhook path: (booking, intent)."""
+    created = book(client, headers, listing_id, start, end)
+    assert created.status_code == 201, created.text
+    intent = start_payment(client, headers, created.json()["id"])
+    captured = webhook(
+        client, "captured", intent["provider_transaction_id"], intent["amount_paise"]
+    )
+    assert captured.json() == {"status": "applied"}, captured.text
+    return dict(created.json()), intent

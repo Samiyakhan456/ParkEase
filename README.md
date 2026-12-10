@@ -6,9 +6,10 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 4 of 9** (availability, bookings, reservation expiry, quotes, the booking panel)
-on top of map search and seed data (Gate 3), hosts and listings (Gate 2), accounts and roles
-(Gate 1), the scaffold and the landing page. Payments come next (Gate 5). See
+Status: **Gate 5 of 9** (payments through a mock provider: checkout, signed webhooks, the
+ledger, refunds, confirmation recovery; sign-in and checkout pages) on top of bookings and
+availability (Gate 4), map search and seed data (Gate 3), hosts and listings (Gate 2), accounts
+and roles (Gate 1), the scaffold and the landing page. QR entry comes next (Gate 6). See
 `CLAUDE.md` for the gate checklist and `ParkEase_Technical_Specification.md` for the full
 specification.
 
@@ -20,7 +21,7 @@ prometheus-client 0.26 · PyJWT 2.15 (HS256) · argon2-cffi 25.1 (Argon2id) ·
 email-validator 2.4 · GeoAlchemy2 0.21 · cryptography 51 (Fernet) · Pillow 13 ·
 python-multipart 0.0.34 · vanilla HTML/CSS/JavaScript (ES modules, no build step) with
 Leaflet 1.9.4 and Leaflet.markercluster 1.5.3 (vendored) and OpenStreetMap tiles.
-Dev: pytest 9.2, ruff 0.17, mypy 2.4 (strict), import-linter 2.17. Versions are pinned in
+Dev: pytest 9.2, Hypothesis 6.170, ruff 0.17, mypy 2.4 (strict), import-linter 2.17. Versions are pinned in
 `requirements*.txt`.
 
 ## Run it
@@ -46,7 +47,10 @@ make create-admin email=ops@example.com   # first admin account; asks for the pa
 
 Then open http://localhost:8000/search.html: search a place or pincode, use your location, or
 move the map and press "Search this area". Set "When" to see only spaces free at that time,
-and open a space to get a live price for your times in its booking panel.
+and open a space to get a live price for your times in its booking panel. "Reserve and pay"
+asks you to log in or create an account, then holds the space and opens the checkout page.
+There, in development, "Pay" and "Simulate a failed payment" play the provider's side: they
+send signed webhooks to the API, which confirms or fails the booking. No real money moves.
 
 ```bash
 make venv        # once: .venv with the dev tools
@@ -93,6 +97,11 @@ make down        # stop (data volumes are kept)
 | `GET /bookings`, `GET /bookings/{id}` | Your bookings, newest first (`status=` to filter) |
 | `POST /bookings/{id}/cancel` | Cancel; the answer says what is refunded under the booking's policy |
 | `GET /hosts/me/bookings` | Bookings of your listings (`listing_id=`, `status=`) |
+| `POST /payments/intents` | Start paying a booking: returns the payment with its checkout URL (asking again returns the same one) |
+| `GET /payments`, `GET /payments/{id}` | Your payments and refunds (`payment_type=`, `status=`); admins read any |
+| `POST /webhooks/payments/{provider}` | The provider's signed events (`mock`: `X-Mock-Signature`, HMAC-SHA256) |
+| `POST /admin/payments/{id}/refund` | Admin refund of part or all of a payment, with a reason; needs an `Idempotency-Key` |
+| `POST /dev/mock-gateway/{transaction}/complete?outcome=` | Development only: the mock provider's payment page (`success`, `failure`, `duplicate`, `out_of_order`) |
 
 Access tokens last 15 minutes, refresh tokens 7 days. Every request re-checks the account, so a
 suspension takes effect at once. Roles follow the spec's permission matrix (section 3.2), held
@@ -115,11 +124,24 @@ page keeps its place and filters in the URL, so a search can be reloaded or shar
 **Bookings.** A listing with capacity N has N numbered spaces; a booking takes one of them for
 a time window. PostgreSQL's exclusion constraint makes a double booking impossible, and the
 booking algorithm (spec 10) tries each free space in turn inside one transaction. A new booking
-is a 10-minute hold (`PENDING`); until payments exist (Gate 5) it stays unpaid and expires,
-which frees the space. Each booking keeps a snapshot of its prices and of the cancellation and
+is a 10-minute hold (`PENDING`) that payment confirms; an unpaid hold expires and frees the
+space. Each booking keeps a snapshot of its prices and of the cancellation and
 overstay policies of the moment it was made, so later changes never touch it. Hosts set weekly
 opening hours and block periods; changes that would shut out an existing booking are refused
 with that booking's id. Times are stored in UTC and shown in India time.
+
+**Payments** (spec 11). **This build only has a mock payment provider: it moves no money and
+connects to no bank, card network or payment company.** Taking real payments needs a licensed
+payment provider (for example Razorpay, which spec 11.1 names) and its own review; it is not
+built. A booking's payment is created with the booking. Only a webhook with a valid signature
+can mark a payment captured (or authorised), and only such a payment confirms a booking; the
+browser never can. Each event is applied once, however often it arrives. If a payment is captured but
+confirming the booking fails, an outbox handler and a job every minute retry until it is
+confirmed. A payment that arrives after the hold expired still gets the booking if a space is
+free, otherwise it is refunded in full (D47). Cancelling a paid booking refunds what its
+policy allows; admins can refund part or all of a payment, never more than was captured.
+Every money movement writes balanced ledger entries (host and platform accounts), and the
+ledger and payment history are append-only (`docs/DECISIONS.md` D46-D53).
 
 ## Layout
 
@@ -138,10 +160,14 @@ app/modules/     domain modules, added gate by gate (boundaries enforced by impo
   availability/  opening hours, blocked periods, the AVAIL-R5 conflict check
   booking/       quotes, pricing, the booking algorithm, the state machine, cancellation,
                  reservation expiry
+  payment/       provider interface and mock provider, intents, webhooks, refunds, ledger,
+                 reconciliation, the development mock gateway
 app/main.py      FastAPI app factory; serves frontend/ at /
-app/worker.py    worker process: outbox dispatcher and periodic jobs (reservation expiry)
+app/worker.py    worker process: outbox dispatcher and periodic jobs (reservation expiry,
+                 refunds, payment reconciliation)
 alembic/         migrations
-frontend/        static site: landing, search and listing pages; vendor/ holds Leaflet
+frontend/        static site: landing, search, listing, log in, register and checkout pages;
+                 vendor/ holds Leaflet
 tests/           unit/, integration/, architecture/
 docs/            DECISIONS.md, TRACEABILITY.md
 docker/          PostGIS image, Prometheus config
@@ -151,11 +177,14 @@ scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built 
 
 ## Results
 
-| Check | Result (Gate 4) |
+| Check | Result (Gate 5) |
 |---|---|
-| Tests | 674 passed (Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 265 s with coverage |
-| Coverage (`app/`) | 99% (booking service 97%, availability service 95%) |
+| Tests | 743 passed, none skipped (Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 315 s with coverage |
+| Coverage (`app/`) | 98% (payment service 96%, payment router, ledger and handlers 100%, booking service 94%) |
 | Concurrency (spec 10) | see below: no double booking in any run |
+| Payments | signed webhooks only (bad signature 401); each event applied once; out-of-order and wrong-amount events recorded and ignored; failed payments free the space; late payments revive or are refunded; recovery through the outbox and the reconcile job; refunds by policy, by admin (audited, idempotent), retried and failed after 5 attempts, re-claimed after a dead worker's lease |
+| Payment races | the same webhook delivered 20 times at once: applied once; 10 parallel admin refunds of 30% each: 3 succeed, 7 refused with `409 REFUND_EXCEEDS_CAPTURED` |
+| Ledger | Hypothesis properties: every capture, refund sequence and penalty balances, and refunds in any parts give back exactly the commission and host share taken; against the database too, with random refund sequences; UPDATE and DELETE refused |
 | Bookings | quotes equal the booked amount; every booking type's billing and limits; month ends; refunds at each cancellation boundary; price and policy snapshots; idempotent retries; capacity and hours changes refused over existing bookings; search with a time window agrees with booking on random data |
 | Geo search | radius and box contents checked point by point; distances against known Mumbai landmarks; every filter, both sorts, paging; live-listing rules for every host and listing state; the spatial indexes used (`EXPLAIN`) |
 | Search cache | cached and uncached searches agree on 250 listings and 40 random searches; listing changes invalidate; works with Redis stopped or failing |
@@ -163,8 +192,8 @@ scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built 
 | State machines | every booking transition (all 49 status pairs, checked against the spec's table), host verification (18 pairs) and listing moderation (12 pairs) tested |
 | Lint, format, mypy strict (`app/` and the scripts), import contracts (3), `alembic check` | all pass |
 | Seed (Gate 3) | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing |
-| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline |
-| `make up` + `make check` from a clean clone (fresh virtualenv and volumes) | pass: the fresh database migrated to 0005 on start, seeded the same 10,000 listings (9,556 live), and over HTTP a booking was made, replayed with its key and cancelled; the running worker expired a lapsed hold within 30 s; 674 tests. (Colima shares only the home folder, so the stack ran from the checkout with its own fresh volumes, and the tests from a fresh clone.) |
+| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline |
+| `make up` + `make check` from a clean copy (fresh virtualenv and volumes) | pass: the fresh database migrated to 0006 on start and seeded the same 10,000 listings (9,556 live); over HTTP a booking was paid through the mock gateway and confirmed, a badly signed webhook got 401, and after cancelling, the running worker paid the full refund within 6 s, with the ledger netting to zero; 743 tests in a fresh copy of the files to be committed. (Colima shares only the home folder, so the stack ran from the checkout with its own fresh volumes.) Also on the dev stack: a 50% cancellation refund paid by the worker within 6 s |
 | CI | workflow written; not yet run on GitHub (no remote) |
 
 **Concurrency** (spec 10, `tests/integration/test_booking_concurrency.py`). 100 drivers book the
@@ -180,7 +209,9 @@ HTTP requests released together by a barrier. Three runs each, same machine as b
 | 10 parallel retries with one `Idempotency-Key` | one booking, ten identical 201 answers | - |
 
 The first runs found a connection-pool deadlock under this load (D45), fixed before these
-results.
+results. In Gate 5 these tests caught a slowdown (requests timing out) when the booking row
+was updated after insert to link its payment; the payment's id is now set in the insert
+(D48), and the capacity tests again run in 0.70-0.76 s.
 
 **Search latency** (measured in Gate 3, before the time-window filter; `make bench`, 10,000 seeded listings, 1,000 searches per scenario over HTTP;
 MacBook with Apple M4, 10 cores, 16 GB; the stack in Colima with 4 CPUs and 4 GB; one uvicorn
@@ -198,15 +229,21 @@ full load test (50 virtual users, bookings and scans) is Gate 8.
 
 ## Known limitations
 
-- Payments come in Gate 5. Until then a booking is an unpaid 10-minute hold that expires,
-  "Reserve and pay" on the listing page is disabled, nothing is ever `CONFIRMED` except in
-  tests, and cancelling refunds nothing because nothing was paid (D40).
+- Payments use a mock provider only (no real money; see Payments above). The Razorpay
+  provider of spec 11.1 is not built. Refunds are settled from the provider's answer to the
+  refund call, which suits the mock; a provider that confirms refunds later by webhook would
+  need that path (D49).
+- There is no "My bookings" page yet: after paying, the checkout page shows the booking
+  reference, and the API lists bookings. QR entry passes come in Gate 6, payment and refund
+  notifications in Gate 7, and a risk flag for bad webhook signatures in Gate 8.
+- The access token is kept in the browser's localStorage so tabs share it; the refresh token
+  is an HttpOnly cookie (F4).
 - Idempotency keys are not yet cleaned up after they expire (Gate 7 scheduled jobs; D38).
 - In this Colima setup the API's auto-reload did not pick up changed code during Gate 4;
   `docker compose restart api` (and `worker`) does.
-- There are no login, registration, host or admin pages yet (the API works; try it at
-  `/docs`). Pages the header and footer link to (login, host dashboard, footer pages) answer
-  with a JSON 404.
+- There are no password-reset, phone-verification, host or admin pages yet (the API works;
+  try it at `/docs`). Pages the header and footer link to (host dashboard, footer pages)
+  answer with a JSON 404.
 - Place search and map tiles use OpenStreetMap's public services (Nominatim, tile servers),
   whose usage policies suit development and light use only; production needs a paid or
   self-hosted provider and a contact address in `GEOCODER_USER_AGENT`.

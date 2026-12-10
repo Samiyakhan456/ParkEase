@@ -102,6 +102,7 @@ class BookingResponse(BaseModel):
     refund_if_cancelled_paise: int | None = Field(
         description="What cancelling now would refund; null when it cannot be cancelled"
     )
+    payment_id: uuid.UUID | None = Field(description="The booking's payment (GET /payments/{id})")
     cancel_reason: str | None
     cancelled_at: datetime | None
     created_at: datetime
@@ -122,7 +123,10 @@ class CancelBookingRequest(_WriteModel):
 
 
 class CancelledBooking(BookingResponse):
-    refund_paise: int = Field(description="Refunded once payments exist (Gate 5)")
+    refund_paise: int = Field(
+        description="Returned to the payment's method under the booking's cancellation policy; "
+        "the refund shows in GET /payments once paid out"
+    )
 
 
 class HostBookingResponse(BaseModel):

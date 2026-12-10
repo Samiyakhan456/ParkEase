@@ -2,12 +2,13 @@
 
 Runs the outbox dispatcher (spec 6.4): claims due events with SKIP LOCKED, so several workers
 can run side by side, and on SIGTERM/SIGINT finishes the event in flight before exiting
-(spec 16.2). Periodic jobs run between batches: reservation expiry (AVAIL-R4) from Gate 4,
-the scheduled jobs of Gate 7 later.
+(spec 16.2). Periodic jobs run between batches: reservation expiry (AVAIL-R4), refund
+payouts and payment reconciliation (spec 11.3/11.4), the scheduled jobs of Gate 7 later.
 """
 
 import signal
 import threading
+from functools import partial
 from types import FrameType
 
 from app.core.config import Settings, get_settings
@@ -21,6 +22,9 @@ from app.modules.booking import service as booking_service
 from app.modules.geo import handlers as geo_handlers
 from app.modules.geo.cache import GeoCache
 from app.modules.listing import handlers as listing_handlers
+from app.modules.payment import handlers as payment_handlers
+from app.modules.payment import service as payment_service
+from app.modules.payment.providers import make_payment_provider
 
 log = get_logger("app.worker")
 
@@ -32,16 +36,28 @@ def build_registry(geo_cache: GeoCache | None = None) -> HandlerRegistry:
     registry = HandlerRegistry()
     listing_handlers.register(registry)
     booking_handlers.register(registry)
+    payment_handlers.register(registry)
     geo_handlers.register(registry, geo_cache or GeoCache(None, nearby_ttl_seconds=60))
     return registry
 
 
 def build_jobs(settings: Settings) -> list[PeriodicJob]:
+    provider = make_payment_provider(settings)
     return [
         PeriodicJob(
             "booking.expire_holds",
             settings.hold_expiry_interval_seconds,
             booking_service.expire_holds,
+        ),
+        PeriodicJob(
+            "payment.process_refunds",
+            settings.refund_interval_seconds,
+            partial(payment_service.process_refunds, provider=provider),
+        ),
+        PeriodicJob(
+            "payment.reconcile",
+            settings.payment_reconcile_interval_seconds,
+            payment_service.reconcile,
         ),
     ]
 

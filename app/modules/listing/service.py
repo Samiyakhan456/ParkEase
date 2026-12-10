@@ -969,6 +969,11 @@ def listing_cards(
     return {spot.id: _card(spot) for spot in spots.scalars()}
 
 
+def host_id_of(session: Session, listing_id: uuid.UUID) -> uuid.UUID | None:
+    """Whose listing it is (for the ledger's host accounts), whatever its status."""
+    return session.scalar(select(ParkingSpot.host_id).where(ParkingSpot.id == listing_id))
+
+
 def listing_ids_of_host(session: Session, host_id: uuid.UUID) -> list[uuid.UUID]:
     return list(
         session.execute(select(ParkingSpot.id).where(ParkingSpot.host_id == host_id)).scalars()

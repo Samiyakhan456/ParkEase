@@ -59,7 +59,7 @@ def check_key(key: str | None) -> str:
         raise AppError(
             "VALIDATION_ERROR",
             "The Idempotency-Key header is required: send a new random value (a UUID) for "
-            "each booking, and the same value when retrying it.",
+            "each new request, and the same value when retrying it.",
             422,
         )
     if not KEY_PATTERN.match(key):
@@ -110,7 +110,7 @@ def begin(
         raise AppError(
             "IDEMPOTENCY_KEY_REUSED",
             "This Idempotency-Key was already used for a different request. "
-            "Send a new key for a new booking.",
+            "Send a new key for a new request.",
             422,
         )
     if record.response_code is None or record.response_body is None:

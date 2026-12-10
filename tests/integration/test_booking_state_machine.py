@@ -111,3 +111,38 @@ def test_a_released_booking_frees_its_slot_at_once(
     with session_factory() as session:
         assert booking_service.highest_booked_slot(session, spot) == 1
         assert session.scalar(select(func.count()).select_from(Booking)) == 5
+
+
+def test_late_payment_is_the_only_way_back_from_expired_D47(
+    session_factory: sessionmaker[Session], frozen_clock: datetime
+) -> None:
+    """`revival=True` (used only by `confirm_from_payment`) allows EXPIRED -> CONFIRMED and
+    nothing else the table forbids."""
+    spot = insert_listing(session_factory, insert_host(session_factory), 19.06, 72.83)
+    user = create_user(session_factory)
+    start = frozen_clock + timedelta(days=1)
+    refused = [pair for pair in PAIRS if pair not in ALLOWED and pair != ("EXPIRED", "CONFIRMED")]
+    for index, (source, target) in enumerate([("EXPIRED", "CONFIRMED"), *refused]):
+        begins = start + timedelta(hours=2 * index)  # separate windows: no slot clashes
+        booking_id = insert_booking(
+            session_factory, spot, user, begins, begins + timedelta(hours=1), status=source
+        )
+        with session_factory() as session:
+            booking = session.get(Booking, booking_id, with_for_update=True)
+            assert booking is not None
+            if (source, target) == ("EXPIRED", "CONFIRMED"):
+                booking_service.transition(
+                    session, booking, "CONFIRMED", actor="payment", revival=True
+                )
+                session.commit()
+                assert booking.status == "CONFIRMED"
+                continue
+            with pytest.raises(AppError) as error:
+                booking_service.transition(
+                    session,
+                    booking,
+                    target,  # type: ignore[arg-type]
+                    actor="payment",
+                    revival=True,
+                )
+            assert error.value.code == "INVALID_TRANSITION", (source, target)

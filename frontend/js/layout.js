@@ -1,6 +1,8 @@
 // Shared header and footer for the app pages (spec 15.1). The landing page keeps its own
 // copy in index.html. The markup below is constant (no user data), so building it from a
 // template string is safe. Links are root-relative so nested pages (host/, admin/) work.
+// Signed in, the header's "Log in" becomes "Log out" (built with DOM calls, not markup).
+import { loginUrl, signOut, signedInUser } from './auth.js';
 
 const HEADER = `
 <header class="site-header site-header--app">
@@ -20,7 +22,7 @@ const HEADER = `
       </ul>
     </nav>
     <div class="site-header__actions">
-      <a class="pill-button" href="/login.html">Log in</a>
+      <a class="pill-button" href="/login.html" data-account>Log in</a>
     </div>
   </div>
 </header>`;
@@ -47,12 +49,32 @@ function fragment(markup) {
   return template.content;
 }
 
+function accountControl(header, current) {
+  const link = header.querySelector('[data-account]');
+  if (!signedInUser()) {
+    // Come back to this page after logging in (not from the sign-in pages themselves).
+    if (current !== 'account') link.href = loginUrl();
+    return;
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'pill-button';
+  button.textContent = 'Log out';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    await signOut();
+    window.location.reload();
+  });
+  link.replaceWith(button);
+}
+
 export function initLayout({ current = '' } = {}) {
   const headerSlot = document.querySelector('[data-site-header]');
   if (headerSlot) {
     const header = fragment(HEADER);
     const link = header.querySelector(`[data-nav="${current}"]`);
     if (link) link.setAttribute('aria-current', 'page');
+    accountControl(header, current);
     headerSlot.replaceWith(header);
   }
   const footerSlot = document.querySelector('[data-site-footer]');

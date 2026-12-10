@@ -2,12 +2,16 @@
 docker-compose (`make services`), never SQLite or mocks (spec section 18)."""
 
 import os
+import socket
 import tempfile
+import threading
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import uvicorn
 from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -147,6 +151,29 @@ def app(
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def server(app: FastAPI) -> Iterator[str]:
+    """The app on a real HTTP server in this process (it shares the frozen clock): for tests
+    that need parallel requests or the mock gateway's webhooks over HTTP."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    uvicorn_server = uvicorn.Server(
+        uvicorn.Config(app, log_level="warning", access_log=False, backlog=256)
+    )
+    thread = threading.Thread(target=uvicorn_server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 15
+    while not uvicorn_server.started:
+        assert time.monotonic() < deadline, "the test server did not start"
+        time.sleep(0.02)
+    yield f"http://127.0.0.1:{port}/api/v1"
+    uvicorn_server.should_exit = True
+    thread.join(timeout=15)
+    sock.close()
 
 
 @pytest.fixture

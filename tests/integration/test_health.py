@@ -78,8 +78,14 @@ def test_metrics_are_not_served_in_production_without_a_token(database_url: str)
         env="production",
         jwt_secret="p" * 40,
         field_encryption_key=Fernet.generate_key().decode(),
+        mock_webhook_secret="w" * 40,
     )
-    with TestClient(create_app(settings)) as client:
+    app = create_app(settings)
+    with TestClient(app) as client:
         response = client.get("/metrics")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "NOT_FOUND"
+    # Nor is the dev-only mock gateway (spec 11.2).
+    paths = set(app.openapi()["paths"])
+    assert not any(path.startswith("/api/v1/dev/") for path in paths)
+    assert "/api/v1/webhooks/payments/{provider_name}" in paths

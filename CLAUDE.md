@@ -78,6 +78,9 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
   `check_document`), store under a `random_key` in `PublicStorageDep` (served at /media) or
   `PrivateStorageDep` (never served statically); delete the file if the commit fails. Upload
   routes declare their body cap with `openapi_extra=max_body(n)`.
+- Payment providers are called with no database transaction open: commit (or claim the row),
+  call, then apply the answer in a new transaction (spec 16.2; `payment/service.py`
+  `create_intent`, `pay_refund`). Money moves only through `payment/ledger.py` entries.
 - Cross-module reactions go through outbox handlers registered in `app/worker.py`
   (e.g. `listing/handlers.py`); handlers never commit and must be idempotent.
 - Frontend pages: one entry module per page, `js/layout.js` for header and footer,
@@ -95,8 +98,8 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
 | G1 | Identity, RBAC, audit logs, outbox + worker, rate limiting | Done (approved) |
 | G2 | Host onboarding, listings, uploads, admin verification, field encryption | Done (approved) |
 | G3 | Geo discovery, seed (10k listings), first app pages | Done (approved) |
-| G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Done (awaiting approval) |
-| G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Not started |
+| G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Done (approved) |
+| G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Done (awaiting approval) |
 | G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Not started |
 | G7 | Penalties, notifications, scheduled jobs | Not started |
 | G8 | Reviews, earnings/payouts, risk, disputes/admin, metrics, Redis features, load test | Not started |

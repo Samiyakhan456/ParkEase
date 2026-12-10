@@ -1,6 +1,8 @@
-"""Periodic jobs run by the worker beside the outbox dispatcher (reservation expiry from
-Gate 4; the scheduled jobs of Gate 7 join it). Each run is one transaction. Several workers
-may run the same job: jobs claim their rows with SKIP LOCKED."""
+"""Periodic jobs run by the worker beside the outbox dispatcher (reservation expiry, refund
+payouts, payment reconciliation; the scheduled jobs of Gate 7 join them). A run is one
+transaction, committed at the end, unless the job commits as it goes (refunds do, so that no
+transaction is open while a provider is called). Several workers may run the same job: jobs
+claim their rows with SKIP LOCKED."""
 
 import time
 from collections.abc import Callable

@@ -10,19 +10,22 @@ Creating a booking is one transaction (spec 10):
   4. insert the booking on the first free slot inside a SAVEPOINT; the exclusion constraint
      `bookings_no_overlap` refuses a slot taken meanwhile (SQLSTATE 23P01), and the next slot
      is tried. No slot: `409 NO_AVAILABILITY` and a `BOOKING_CONFLICT` analytics event;
-  5. write the history row, audit row and `booking.created` event, store the response with
-     the key, commit.
+  5. have the Payment module open the booking's payment (`CREATED`, through the
+     `open_payment` function its router passes in: Booking never imports Payment; the
+     booking was inserted with the payment's id already set), write the history row, audit
+     row and `booking.created` event, store the response with the key, commit.
 Correctness rests on the constraint alone (AVAIL-R1/R3, BOOK-R5).
 
-Payments arrive in Gate 5: until then a booking is an unpaid hold that expires after
-`reservation_ttl_minutes`; the Payment module will add its payment row to step 5 and confirm
-bookings through `transition`.
+A new booking holds its space for `reservation_ttl_minutes` while the driver pays. The Payment
+module then calls `confirm_from_payment` (PENDING -> CONFIRMED; a booking whose hold already
+expired is revived if a space is still free, DECISIONS D47) or `fail_from_payment`
+(PENDING -> FAILED, which frees the space at once).
 """
 
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal, Protocol, cast
 
 from psycopg import errors as pg_errors
 from sqlalchemy import ColumnElement, and_, func, or_, select
@@ -64,6 +67,7 @@ log = get_logger("app.booking")
 
 # Outbox topics: booking.created, then booking.<status> for every transition (ids only).
 BOOKING_CREATED = "booking.created"
+BOOKING_CANCELLED = "booking.cancelled"  # carries refund_paise, which the Payment module pays
 IDEMPOTENCY_SCOPE = "booking.create"
 SNAPSHOT_VERSION = 1
 AVAILABILITY_HORIZON = timedelta(days=14)
@@ -81,6 +85,44 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     "FAILED": frozenset(),
 }
 CANCELLABLE = frozenset(status for status, targets in TRANSITIONS.items() if "CANCELLED" in targets)
+# The one exception to the table (DECISIONS D47): a payment that arrives after the hold
+# expired revives the booking if a space is still free. Only `confirm_from_payment` uses it.
+REVIVAL = ("EXPIRED", "CONFIRMED")
+PAID_STATUSES = frozenset({"CONFIRMED", "CHECKED_IN", "COMPLETED"})
+
+ConfirmOutcome = Literal["confirmed", "already_confirmed", "revived", "not_available"]
+
+
+class PaymentOpener(Protocol):
+    """The Payment module's `open_booking_payment`, passed in by the router (spec 10 step 5).
+    It creates the payment row with the id the booking already carries."""
+
+    def __call__(
+        self,
+        session: Session,
+        *,
+        payment_id: uuid.UUID,
+        booking_id: uuid.UUID,
+        user_id: uuid.UUID,
+        amount_paise: int,
+        currency: str,
+    ) -> None: ...
+
+
+@dataclass(frozen=True)
+class PaymentTerms:
+    """What the Payment module needs to know about a booking."""
+
+    booking_id: uuid.UUID
+    user_id: uuid.UUID
+    listing_id: uuid.UUID
+    host_id: uuid.UUID
+    status: str
+    amount_paise: int
+    currency: str
+    commission_bps: int
+    reserved_until: datetime | None
+    payment_id: uuid.UUID | None
 
 
 @dataclass(frozen=True)
@@ -265,6 +307,7 @@ def _response(booking: Booking, card: ListingCard | None, now: datetime) -> Book
         refund_if_cancelled_paise=(
             refund_for(booking, now) if booking.status in CANCELLABLE else None
         ),
+        payment_id=booking.payment_intent_id,
         cancel_reason=booking.cancel_reason,
         cancelled_at=booking.cancelled_at,
         created_at=booking.created_at,
@@ -292,13 +335,16 @@ def transition(
     principal: Principal | None = None,
     capability: Capability = Capability.BOOK_AND_PAY,
     event: dict[str, Any] | None = None,
+    revival: bool = False,
 ) -> None:
     """Move `booking` (locked by the caller) to `target` if the table allows it, with its
     history row, outbox event and, when a person acts, an audit row. Runs in the caller's
-    transaction. The Payment (Gate 5) and Access (Gate 6) modules reach it through named
-    operations added with them."""
+    transaction. Other modules reach it only through named operations
+    (`confirm_from_payment`, `fail_from_payment`; Access in Gate 6). `revival` allows the
+    single exception, EXPIRED -> CONFIRMED (D47)."""
     current = booking.status
-    if target not in TRANSITIONS[current]:
+    allowed = target in TRANSITIONS[current] or (revival and (current, target) == REVIVAL)
+    if not allowed:
         raise _invalid_transition(current, target)
     now = clock.now()
     booking.status = target
@@ -437,6 +483,8 @@ def create_booking(
     data: CreateBookingRequest,
     idempotency_key: str | None,
     meta: RequestMeta,
+    *,
+    open_payment: PaymentOpener,
 ) -> CreatedBooking:
     key = idempotency.check_key(idempotency_key)
     scope = f"{IDEMPOTENCY_SCOPE}:{principal.user_id}"
@@ -447,7 +495,7 @@ def create_booking(
         session.rollback()
         return CreatedBooking(stored.status_code, stored.body, replayed=True)
     try:
-        booking, card = _reserve(session, principal, data, meta)
+        booking, card = _reserve(session, principal, data, meta, open_payment)
     except AppError as error:
         session.rollback()  # nothing was reserved, and the key is released for a retry
         if error.code == "NO_AVAILABILITY":
@@ -472,7 +520,11 @@ def create_booking(
 
 
 def _reserve(
-    session: Session, principal: Principal, data: CreateBookingRequest, meta: RequestMeta
+    session: Session,
+    principal: Principal,
+    data: CreateBookingRequest,
+    meta: RequestMeta,
+    open_payment: PaymentOpener,
 ) -> tuple[Booking, ListingCard | None]:
     now = clock.now()
     pricing.check_window(data.start_time, data.end_time, now)
@@ -496,6 +548,7 @@ def _reserve(
     _expire_lapsed_holds(session, spot.id, data.start_time, data.end_time, now)
     busy = _busy_slots(session, spot.id, data.start_time, data.end_time, now)
     snapshot = _snapshot(spot, data.booking_type, price, policies, now)
+    payment_id = uuid.uuid4()  # set in the INSERT, not by an UPDATE afterwards (D48)
     booking: Booking | None = None
     for slot in range(1, spot.capacity + 1):
         if slot in busy:
@@ -512,6 +565,7 @@ def _reserve(
             vehicle_type=data.vehicle_type,
             amount_paise=price.amount_paise,
             pricing_snapshot=snapshot,
+            payment_intent_id=payment_id,
             reserved_until=now + timedelta(minutes=policies.reservation_ttl_minutes),
             created_at=now,
             updated_at=now,
@@ -528,6 +582,14 @@ def _reserve(
         break
     if booking is None:
         raise _no_availability("FULL")
+    open_payment(
+        session,
+        payment_id=payment_id,
+        booking_id=booking.id,
+        user_id=principal.user_id,
+        amount_paise=booking.amount_paise,
+        currency=spot.currency,
+    )
     session.add(
         BookingStatusHistory(
             booking_id=booking.id,
@@ -676,7 +738,8 @@ def cancel_booking(
     meta: RequestMeta,
 ) -> CancelledBooking:
     """The driver cancels their own booking; an admin may cancel any, with a reason. The
-    refund follows the booking's snapshotted policy; the Payment module pays it (Gate 5)."""
+    refund follows the booking's snapshotted policy; the Payment module pays it when it sees
+    the `booking.cancelled` event."""
     booking = _visible_booking(session, principal, booking_id, lock=True)
     by_admin = booking.user_id != principal.user_id
     if by_admin and not reason:
@@ -729,6 +792,110 @@ def cancel_for_listing(session: Session, listing_id: uuid.UUID) -> int:
     if count:
         log.info("booking.cancelled_for_listing", listing_id=str(listing_id), count=count)
     return count
+
+
+# ---------- payments (BOOK-F5, BOOK-R4/R6; called by the Payment module) ----------
+
+
+def payment_terms(session: Session, booking_id: uuid.UUID) -> PaymentTerms:
+    booking = session.get(Booking, booking_id)
+    if booking is None:
+        raise _not_found()
+    host_id = listing_service.host_id_of(session, booking.spot_id)
+    if host_id is None:  # listings are never deleted while bookings refer to them
+        raise RuntimeError(f"booking {booking_id} refers to a missing listing")
+    snapshot = booking.pricing_snapshot
+    return PaymentTerms(
+        booking_id=booking.id,
+        user_id=booking.user_id,
+        listing_id=booking.spot_id,
+        host_id=host_id,
+        status=booking.status,
+        amount_paise=booking.amount_paise,
+        currency=str(snapshot["currency"]),
+        commission_bps=int(snapshot["commission_bps"]),
+        reserved_until=booking.reserved_until,
+        payment_id=booking.payment_intent_id,
+    )
+
+
+def confirm_from_payment(
+    session: Session, booking_id: uuid.UUID, payment_id: uuid.UUID
+) -> ConfirmOutcome:
+    """The booking's payment succeeded (spec 11.3). Idempotent, in the caller's transaction:
+    PENDING -> CONFIRMED (even if its hold lapsed a moment ago: nobody else can have its space
+    until it is marked EXPIRED); already confirmed -> nothing; EXPIRED -> revived on a free
+    space if there is one (D47). Otherwise `not_available`, and the Payment module refunds in
+    full (spec 9.1)."""
+    booking = session.get(Booking, booking_id, with_for_update=True, populate_existing=True)
+    if booking is None:
+        raise _not_found()
+    if booking.payment_intent_id != payment_id:
+        return "not_available"
+    if booking.status in PAID_STATUSES:
+        return "already_confirmed"
+    if booking.status == "PENDING":
+        transition(session, booking, "CONFIRMED", actor="payment", reason="payment_received")
+        log.info("booking.confirmed", booking_id=str(booking.id))
+        return "confirmed"
+    if booking.status == "EXPIRED" and _revive(session, booking):
+        log.info("booking.revived", booking_id=str(booking.id), slot_index=booking.slot_index)
+        return "revived"
+    log.info("booking.paid_but_unavailable", booking_id=str(booking.id), status=booking.status)
+    return "not_available"
+
+
+def _revive(session: Session, booking: Booking) -> bool:
+    """Re-reserve the same window for an expired booking whose payment arrived late: its own
+    space if it is still free, else any free one. Same rules as a new booking (spec 10), except
+    that a window that has started may be revived as long as it has not ended."""
+    now = clock.now()
+    if booking.end_time <= now:
+        return False
+    spot = listing_service.lock_for_booking(session, booking.spot_id)  # FOR SHARE
+    if spot is None or not spot.live:
+        return False
+    if availability_service.closed_reason(session, spot.id, booking.start_time, booking.end_time):
+        return False
+    _expire_lapsed_holds(session, spot.id, booking.start_time, booking.end_time, now)
+    busy = _busy_slots(session, spot.id, booking.start_time, booking.end_time, now)
+    order = [
+        booking.slot_index,
+        *(s for s in range(1, spot.capacity + 1) if s != booking.slot_index),
+    ]
+    for slot in order:
+        if slot in busy or slot > spot.capacity:
+            continue
+        try:
+            with session.begin_nested():  # a slot taken meanwhile only undoes this attempt
+                booking.slot_index = slot
+                transition(
+                    session,
+                    booking,
+                    "CONFIRMED",
+                    actor="payment",
+                    reason="late_payment",
+                    revival=True,
+                    event={"revived": True},
+                )
+        except IntegrityError as error:
+            if not _is_exclusion_violation(error):
+                raise
+            continue
+        return True
+    return False
+
+
+def fail_from_payment(session: Session, booking_id: uuid.UUID) -> bool:
+    """The booking's payment failed: PENDING -> FAILED, which frees its space at once
+    (spec 9.1, BOOK-R6). Idempotent; a booking that is no longer PENDING is left alone."""
+    booking = session.get(Booking, booking_id, with_for_update=True, populate_existing=True)
+    if booking is None:
+        raise _not_found()
+    if booking.status != "PENDING":
+        return False
+    transition(session, booking, "FAILED", actor="payment", reason="payment_failed")
+    return True
 
 
 # ---------- reservation expiry (BOOK-F10, AVAIL-R4) ----------

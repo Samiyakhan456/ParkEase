@@ -456,6 +456,7 @@ the `booking.cancelled` event carry the amount due under the snapshot, and booki
 show `refund_if_cancelled_paise` (what cancelling now would return). The 201 response has no
 payment details yet. "Reserve and pay" on the listing page stays disabled until sign-in and
 checkout pages exist (owner's choice "Booking panel, button waits").
+*Gate 5: done; see D46-D53 and F4.*
 
 ### D41. Availability changes (AVAIL-R5, Gate 4)
 Changing hours or adding a block locks the listing `FOR UPDATE` (bookings hold it `FOR
@@ -501,6 +502,130 @@ pool's 30-second timeout failed them. `optional_principal` now ends its read tra
 straight after loading the user (`app/core/deps.py`). The same test then completes 100
 bookings in about 0.8 seconds. A session still open when an endpoint returns is safe: FastAPI
 closes it outside the thread limit.
+
+### D46. Payment provider and the mock gateway (spec 11.1-11.2, Gate 5)
+- **Only the mock provider is built.** `PAYMENT_PROVIDER=mock` is the only accepted value. The
+  optional Razorpay provider of spec 11.1 is not built (said at the start of Gate 5); the
+  `PaymentProvider` interface and the per-provider webhook route
+  (`/webhooks/payments/{provider}`) leave room for it.
+- **Mock provider:** stateless. An intent's transaction id is `mock_txn_` plus a hash of its
+  idempotency key (`booking:<id>`), so asking twice gives the same intent. Refunds
+  (`mock_rfnd_...`) succeed at once; saved-method charges (`mock_chrg_...`, for penalties in
+  Gate 7) succeed unless `MOCK_PENALTY_FAIL=1`.
+- **Signature:** `X-Mock-Signature: sha256=<hex HMAC-SHA256 of the raw body>` with
+  `MOCK_WEBHOOK_SECRET`, compared in constant time. Production refuses an empty, short,
+  placeholder or development secret.
+- **Dev gateway:** `POST /dev/mock-gateway/{provider_transaction_id}/complete?outcome=` is
+  registered only when `ENV != production` and the provider is mock. It plays the provider's
+  payment page: it posts signed webhooks over HTTP to `INTERNAL_API_URL` (the API itself), so
+  the real route, signature check and middleware run. Outcomes: `success` (captured; under
+  `authorize_then_capture`, authorized then captured), `failure` (failed, `card_declined`),
+  `duplicate` (each event twice with the same id), `out_of_order` (captured, then authorized).
+  Like a provider's page it needs no sign-in; it never exists in production.
+- **Columns added to the spec's `payments` table:** `checkout_url` (where the driver pays) and
+  `reason` (why a refund was made).
+
+### D47. Payment after the hold expired (spec 9.1, owner's choice "Revive same booking")
+- A capture for an `EXPIRED` booking revives it to `CONFIRMED` if the window has not ended,
+  the listing is live and not closed for that time, and a space is free: its own space first,
+  otherwise another free one (each tried in a savepoint against the exclusion constraint).
+  History: actor `payment`, reason `late_payment`.
+- This is the one exception to the spec 8.6 table. `transition(..., revival=True)` allows
+  EXPIRED -> CONFIRMED and nothing else (tested against every forbidden pair), and only
+  `confirm_from_payment` passes it.
+- Otherwise (space taken, window over, booking cancelled, listing off) the payment is refunded
+  in full at once (reason `booking_unavailable`) and the booking stays as it is.
+- A `PENDING` booking whose hold lapsed but which is not yet marked `EXPIRED` is confirmed
+  normally: nobody else can have its space until it is marked.
+
+### D48. Booking and payment rows (spec 10 step 5, Gate 5)
+The booking is inserted with `payment_intent_id` already set, and its `CREATED` payment row
+follows in the same transaction; the foreign key is `DEFERRABLE INITIALLY DEFERRED`, so it is
+checked at commit. A first version inserted the booking, then the payment, then updated the
+booking with the payment's id: with that, four of the five concurrency tests failed (in the
+one examined, the parallel requests timed out after 60 seconds). With the insert-only order
+all five pass again, and 100 parallel bookings take 0.70-0.76 s.
+
+### D49. Webhook processing (spec 11.3)
+- The payment is locked first (`SELECT ... FOR UPDATE` by provider and transaction id), then
+  the event is inserted with `ON CONFLICT (provider, provider_event_id) DO NOTHING`. The
+  effect is the spec's; parallel deliveries of one event wait for each other (20 at once: 1
+  applied, 19 duplicates).
+- Answers: `200 {"status": "applied" | "duplicate" | "ignored"}` for verified events.
+  **Departure:** an unknown transaction id gets `404`, not `200`, so the provider delivers it
+  again later instead of the event being lost.
+- An amount or currency that differs from the payment is stored with anomaly
+  `AMOUNT_MISMATCH`; a move the transition table forbids (for example `failed` after
+  `captured`) with `OUT_OF_ORDER`. Neither changes the status.
+- `refunded` webhooks, and events for refund rows, are recorded only: refunds are settled from
+  the provider's answer to `provider.refund` (the mock answers at once). A provider with
+  asynchronous refunds would need that path.
+- An invalid signature gets `401`, is logged and counted
+  (`parkease_payment_webhooks_total{outcome="rejected"}`). The risk counter of spec 11.3 step
+  1 comes with the Risk module (Gate 8).
+- ParkEase's own changes (intent created, refund steps, booking settled) are `payment_events`
+  rows too, with `provider_event_id = internal:<uuid>`, so the history is complete (PAY-R6).
+
+### D50. Confirmation recovery (PAY-R4, spec 11.3 steps 6-7)
+A capture (or, under `authorize_then_capture`, an authorization) sets `next_retry_at` to 30
+seconds ahead and publishes `payment.captured` (or `payment.authorized`). After the commit the
+webhook request confirms the booking inline and clears `next_retry_at`. If that fails, the
+outbox handler retries with backoff, and the `payment.reconcile` job (every
+`PAYMENT_RECONCILE_INTERVAL_SECONDS`, 60) settles every payment whose `next_retry_at` is due:
+`SKIP LOCKED`, one savepoint each, a failing one retried 5 minutes later. Settling is
+idempotent. `next_retry_at` is also the queue of refunds to pay.
+
+### D51. Refunds (spec 11.4, PAY-R5, ADMIN-F6)
+- A refund is a `REFUND` payment linked to the original, requested in the transaction that
+  decides it: the `booking.cancelled` outbox handler (the amount the snapshot allows),
+  late-payment settlement (D47), or an admin. Each cause has its own key:
+  `refund:cancel:{booking}`, `refund:unavailable:{payment}`,
+  `refund:admin:{admin}:{Idempotency-Key}`.
+- **Cap:** refunds requested and not failed may not exceed the captured amount, checked with
+  the original locked (10 parallel admin refunds of 30%: 3 succeed, 7 get `409
+  REFUND_EXCEEDS_CAPTURED`). A failed refund no longer counts.
+- **Paying out:** with no transaction open while the provider works. A refund is claimed
+  (with a 2-minute lease, so one whose worker died is retried), the provider is called, and
+  the answer applied. Admin and late-payment refunds are paid inline after their commit;
+  cancellation refunds by the `payment.process_refunds` job (every `REFUND_INTERVAL_SECONDS`,
+  10). A provider failure is retried with backoff (30 s, doubling); after 5 attempts the
+  refund is `FAILED` and logged as an error for an admin.
+- **When paid:** the refund is `REFUNDED`, the original `PARTIALLY_REFUNDED` or `REFUNDED`,
+  ledger entries are written and `payment.refunded` is published (the driver's notification
+  comes in Gate 7).
+- **Admin refunds:** `POST /admin/payments/{id}/refund` with `amount_paise` and a `reason`
+  (3-300 characters), `Idempotency-Key` required, audited as `payment.refund`. The stored
+  idempotent answer is updated after the inline payout, so a retry gets the refund as it then
+  stood (`REFUNDED`, or `PENDING` if the provider failed).
+- Cancelling a booking whose payment was not captured refunds nothing. If the capture arrives
+  afterwards, it is refunded in full (D47).
+
+### D52. Ledger (spec 8.12)
+- **Accounts:** `HOST_PENDING:<host>`, `HOST_AVAILABLE:<host>`, `HOST_PAID:<host>`,
+  `PLATFORM_COMMISSION`, `PLATFORM_PENALTY`.
+- **Capture of A:** host pending +(A - c) and commission +c, where c = A x bps / 10000 rounded
+  down: the host gets the remainder.
+- **Refund of R after `before` was refunded:** the platform's share is
+  c x (before + R) / A - c x before / A (each rounded down), the host's the rest. Several
+  partial refunds therefore give back exactly c and A - c. A refund after completion comes
+  from `HOST_AVAILABLE`, which may go negative until the next payout nets it (Gate 8).
+- No zero entries (the table refuses them). Every event's entries add up to the money that
+  moved. Property-tested with Hypothesis, on the pure functions and against the database
+  (random sequences of admin refunds).
+- Release (pending to available when a booking completes) and payout entries have their
+  functions and tests now; Gate 6 (completion) and Gate 8 (payouts) write them.
+
+### D53. Payment API details (Gate 5)
+- `POST /payments/intents`: 30 per minute per user. A booking already paid or failed returns
+  its payment, so checkout can show the outcome; a hold that has ended gets `409
+  INVALID_TRANSITION`; a provider failure gets `503 PROVIDER_UNAVAILABLE` and the payment
+  stays `CREATED` (try again).
+- The provider is never called with a database transaction open (spec 16.2).
+- `GET /payments` lists the caller's payments and refunds (filters `payment_type`, `status`);
+  `GET /payments/{id}` shows one of the caller's, or any for an admin; `refunded_paise` is
+  what has been paid back.
+- Booking responses now carry `payment_id`. The idempotency messages no longer mention
+  bookings, since admin refunds use the same keys.
 
 ## Frontend (decided with the owner)
 
@@ -550,9 +675,32 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
   supported ones). It asks `/bookings/quote` as soon as something changes and shows the free
   spaces, the price breakdown, the cancellation and overstay terms in plain words, and the hold
   time. When the time is taken it offers up to three free periods to pick from. "Reserve and
-  pay" is shown but disabled, with a note, until sign-in and checkout exist.
+  pay" is shown but disabled, with a note, until sign-in and checkout exist. *Gate 5: see F4.*
 - **Search page:** a "When (India time)" filter with From and Until. Choosing From fills in
   Until two hours later. The window is kept in the URL and passed to the listing page, and
   the result count says "free spaces".
 - **Time zone:** times are typed and shown in India time whatever the device's time zone
   (`js/time.js`); the API receives UTC.
+
+### F4. Sign-in and checkout pages (owner's choice at Gate 5: "Checkout + sign-in")
+- **login.html and register.html:** one card each in the site's theme. Register asks for one
+  "Email or mobile number" field (10 digits become +91...). Both return to `?next=` (a path on
+  this site only) or to the search page.
+- **Tokens:** the access token (15 minutes) is kept in localStorage so tabs share it; the
+  refresh token stays an HttpOnly cookie. Refreshes are serialised across tabs with Web Locks,
+  because the API treats a reused refresh token as theft. Trade-off: a script injected into
+  the page could read the access token; the CSP allows only the site's own scripts, and pages
+  insert user text with `textContent` only.
+- **Header:** "Log in" (with `?next=` back to the page) or "Log out".
+- **Listing page:** "Reserve and pay" is active when the quote says the time is free. Signed
+  out, it goes to log in and comes back with the same choices in the URL. Signed in, it
+  creates the booking with an `Idempotency-Key` kept for retries of the same choice, then
+  opens `checkout.html?booking=<id>`.
+- **checkout.html:** the order summary, a countdown of the hold (announced at two minutes and
+  at the end), "Pay" and "Simulate a failed payment" with a "Test checkout" note (development
+  only), then the booking's status read every 2 seconds for up to a minute. Outcomes: booked,
+  payment failed (nothing charged, space released), hold ended (with any refund), cancelled.
+  The page never decides that a payment worked (PAY-R1).
+- **Not in this gate:** a "My bookings" page, the password-reset and phone-verification
+  pages, and the QR entry pass (Gate 6). The confirmation asks the driver to keep the booking
+  reference.

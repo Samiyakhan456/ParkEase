@@ -7,21 +7,18 @@ moment, through a real uvicorn server and real PostgreSQL, released together by 
 """
 
 import json
-import socket
 import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
-import uvicorn
-from fastapi import FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -41,28 +38,6 @@ from tests.factories import (
 
 PARALLEL = 100
 Reply = tuple[int, dict[str, Any]]
-
-
-@pytest.fixture
-def server(app: FastAPI) -> Iterator[str]:
-    """The app on a real HTTP server in this process (it shares the frozen clock)."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    uvicorn_server = uvicorn.Server(
-        uvicorn.Config(app, log_level="warning", access_log=False, backlog=PARALLEL * 2)
-    )
-    thread = threading.Thread(target=uvicorn_server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not uvicorn_server.started:
-        assert time.monotonic() < deadline, "the test server did not start"
-        time.sleep(0.02)
-    yield f"http://127.0.0.1:{port}/api/v1"
-    uvicorn_server.should_exit = True
-    thread.join(timeout=15)
-    sock.close()
 
 
 def post(url: str, headers: dict[str, str], body: dict[str, Any] | None = None) -> Reply:

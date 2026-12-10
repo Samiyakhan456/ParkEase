@@ -1,5 +1,5 @@
-"""Prometheus metrics. More business metrics (bookings, payments, scans, outbox lag) are
-added by the gates that introduce them (spec section 16.4)."""
+"""Prometheus metrics. More business metrics (bookings, scans, outbox lag) are added by the
+gates that introduce them (spec section 16.4)."""
 
 from prometheus_client import Counter, Histogram
 
@@ -15,4 +15,17 @@ CACHE_LOOKUPS = Counter(
     "Cache lookups by cache and result: hit, miss, bypass (Redis off or failing), "
     "skipped (not worth caching).",
     ["cache", "result"],
+)
+
+PAYMENT_WEBHOOKS = Counter(
+    "parkease_payment_webhooks_total",
+    "Payment webhooks by provider and outcome: applied, duplicate, anomaly, rejected (bad "
+    "signature or body), unknown (no such transaction).",
+    ["provider", "outcome"],
+)
+
+PAYMENTS_SETTLED = Counter(
+    "parkease_payments_settled_total",
+    "Payments reaching a final provider status, by type and status (payment success rate).",
+    ["payment_type", "status"],
 )

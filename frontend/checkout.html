@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checkout | ParkEase</title>
+  <meta name="description" content="Pay for your ParkEase booking.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pages/checkout.css">
+
+  <script type="module" src="js/pages/checkout.js"></script>
+</head>
+<body class="app-page app-page--checkout">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="checkout" aria-busy="true" data-checkout>
+    <p class="checkout__back">
+      <a class="text-button" href="search.html" data-back>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span data-back-label>Find parking</span>
+      </a>
+    </p>
+
+    <div class="checkout__loading" data-loading aria-hidden="true">
+      <div class="skeleton checkout__loading-title"></div>
+      <div class="skeleton checkout__loading-card"></div>
+    </div>
+
+    <div class="checkout__problem" role="alert" data-problem hidden></div>
+
+    <div class="checkout__layout" data-content hidden>
+      <section class="pay-card" aria-labelledby="checkout-title">
+        <p class="pay-card__eyebrow">Checkout</p>
+        <h1 class="pay-card__title" id="checkout-title" tabindex="-1" data-title>Pay for your booking</h1>
+        <p class="pay-card__text" data-text></p>
+
+        <div class="hold" data-hold hidden>
+          <svg class="hold__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 9v4l2.5 2M9.5 3h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <p class="hold__text">Your space is held for <span class="hold__time" role="timer" aria-atomic="true" data-countdown></span></p>
+        </div>
+        <p class="visually-hidden" aria-live="polite" data-announce></p>
+
+        <div class="pay-card__test" data-test-note hidden>
+          <p><strong>Test checkout.</strong> No real money moves. Choose how this payment ends.</p>
+        </div>
+
+        <div class="pay-card__actions" data-actions hidden>
+          <button class="button pay-card__pay" type="button" data-pay></button>
+          <button class="button button--secondary" type="button" data-fail>Simulate a failed payment</button>
+        </div>
+        <p class="pay-card__status" aria-live="polite" data-status></p>
+
+        <div class="pay-card__next" data-next hidden>
+          <a class="button" data-next-primary></a>
+          <a class="text-button" href="search.html" data-next-secondary>Find more parking</a>
+        </div>
+      </section>
+
+      <aside class="order" aria-labelledby="order-title">
+        <h2 class="order__title" id="order-title">Your booking</h2>
+        <p class="order__place" data-place></p>
+        <p class="order__address" data-address></p>
+        <dl class="order__facts">
+          <div class="order__fact"><dt>When</dt><dd data-when></dd></div>
+          <div class="order__fact"><dt>Vehicle</dt><dd data-vehicle></dd></div>
+          <div class="order__fact"><dt>Space</dt><dd data-space></dd></div>
+          <div class="order__fact"><dt>Reference</dt><dd class="order__reference" data-reference></dd></div>
+        </dl>
+        <dl class="order__lines">
+          <div class="order__line"><dt data-unit></dt><dd data-subtotal></dd></div>
+          <div class="order__line order__line--total"><dt>Total</dt><dd data-total></dd></div>
+        </dl>
+        <div class="order__terms" data-terms>
+          <h3 class="order__terms-title">If you cancel</h3>
+          <p data-cancel-terms></p>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>
