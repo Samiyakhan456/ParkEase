@@ -1,0 +1,8 @@
+# Test, lint and type-check tools (host and CI only; not installed in the API image).
+-r requirements.txt
+pytest==9.2.0
+pytest-cov==7.1.0
+httpx2==2.18.1  # HTTP client behind FastAPI's TestClient (successor to httpx)
+ruff==0.17.7
+mypy==2.4.1
+import-linter==2.17

@@ -1,0 +1,57 @@
+# CI (spec section 18): lint, format, types, module boundaries, migrations, tests with coverage.
+# Any failing step fails the build.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        # Official PostGIS image on GitHub's amd64 runners (locally: docker/db, see DECISIONS.md).
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_USER: parkease
+          POSTGRES_PASSWORD: parkease
+          POSTGRES_DB: parkease
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U parkease -d parkease"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://parkease:parkease@localhost:5432/parkease
+      TEST_DATABASE_URL: postgresql+psycopg://parkease:parkease@localhost:5432/parkease_test
+      TEST_REDIS_URL: redis://localhost:6379/15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install
+        run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Format
+        run: ruff format --check .
+      - name: Types
+        run: mypy
+      - name: Module boundaries
+        run: lint-imports
+      - name: Migrations
+        run: alembic upgrade head
+      - name: Tests
+        run: pytest --cov=app --cov-report=term-missing
+      - name: Coverage summary
+        if: always()
+        run: coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,61 @@
+[project]
+name = "parkease"
+version = "0.1.0"
+description = "ParkEase: geo-native parking marketplace and QR access-control platform"
+requires-python = ">=3.12,<3.13"
+# Dependencies are pinned in requirements.txt / requirements-dev.txt.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+# The hero asset scripts are frontend tooling from before the backend; they are not part of it.
+extend-exclude = ["scripts/hero", "frontend", "*.md"]  # never reformat the spec or docs
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: assert is the point; subprocess calls run our own tools; tokens are test values.
+"tests/**" = ["S101", "S106", "S603", "S607"]
+"alembic/versions/**" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["app"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+# Also measure Python subprocesses (the worker process test).
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+# ---- Module boundaries (spec section 6.2), checked by `lint-imports` and by
+# tests/architecture/test_boundaries.py ----
+[tool.importlinter]
+root_packages = ["app"]
+include_external_packages = true
+contract_types = [
+    "module_boundaries: tests.architecture.contracts.ModuleBoundariesContract",
+]
+
+[[tool.importlinter.contracts]]
+name = "core is shared infrastructure and depends on no domain module"
+type = "forbidden"
+source_modules = ["app.core"]
+forbidden_modules = ["app.modules"]
+
+[[tool.importlinter.contracts]]
+name = "Domain modules reach each other only through service.py or schemas.py (6.2 rules 1-2)"
+type = "module_boundaries"
+modules_package = "app.modules"
+public_submodules = ["service", "schemas"]

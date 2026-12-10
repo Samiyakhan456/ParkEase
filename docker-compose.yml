@@ -1,0 +1,102 @@
+# Local development stack: `make up` (see Makefile). Ports are bound to 127.0.0.1 only.
+name: parkease
+
+services:
+  db:
+    build: ./docker/db
+    image: parkease-db:16-postgis3
+    environment:
+      POSTGRES_USER: parkease
+      POSTGRES_PASSWORD: parkease
+      POSTGRES_DB: parkease
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U parkease -d parkease"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # Catches outgoing email in development (SMTP 1025, web UI http://localhost:8025).
+  # Mailpit stands in for the spec's MailHog: see docs/DECISIONS.md.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  api:
+    build: .
+    image: parkease-api:dev
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://parkease:parkease@db:5432/parkease
+      REDIS_URL: redis://redis:6379/0
+      SMTP_HOST: mailpit
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app"
+    ports:
+      # Host port: 8000 unless API_PORT is set (in the shell or .env), e.g. if 8000 is taken.
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - ./app:/srv/app
+      - ./alembic:/srv/alembic
+      - ./frontend:/srv/frontend
+      - uploads:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  worker:
+    image: parkease-api:dev
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://parkease:parkease@db:5432/parkease
+      REDIS_URL: redis://redis:6379/0
+      SMTP_HOST: mailpit
+    command: python -m app.worker
+    volumes:
+      - ./app:/srv/app
+      - uploads:/data
+    depends_on:
+      db:
+        condition: service_healthy
+      # The API runs the migrations on start; the worker waits for them.
+      api:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: ["observability"]
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  uploads:

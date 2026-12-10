@@ -1,0 +1,12 @@
+# Runtime dependencies, pinned to the latest stable releases at Gate 0 (2026-12-10).
+# Later gates add their own (PyJWT, argon2-cffi, cryptography, GeoAlchemy2, segno, ...).
+fastapi==0.166.0
+uvicorn[standard]==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+SQLAlchemy==2.1.10
+psycopg[binary]==3.3.10
+alembic==1.20.1
+redis==8.2.0
+structlog==26.1.0
+prometheus-client==0.26.0
