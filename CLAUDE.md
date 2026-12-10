@@ -37,7 +37,8 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 Tests need `make services` running (db, redis, mailpit). They use the database
 `parkease_test` (created and migrated automatically, emptied before each test that uses it) and
 Redis db 15. Docker runs in Colima: `colima start` if it is down. Port 8000 may be taken by
-another project on this Mac: use `API_PORT=8001 make up`.
+another project on this Mac: use `API_PORT=8001 make up`. Under Colima the API's auto-reload
+may miss code changes: `docker compose restart api worker` (the worker never reloads).
 
 ## Module boundary rules (spec 6.2, enforced by `lint-imports`)
 1. Each table is owned by exactly one module. Only Booking changes booking lifecycle state;
@@ -51,13 +52,17 @@ another project on this Mac: use `API_PORT=8001 make up`.
 `app/core` is shared infrastructure and imports no domain module.
 
 ## Conventions
-- Money: integer paise, never floats. Time: UTC `timestamptz`; display Asia/Kolkata.
+- Money: integer paise, never floats. Time: UTC `timestamptz`; display Asia/Kolkata. Request
+  times use `app.core.clock.UtcDatetime` (offset required, converted to UTC); the frontend
+  reads and writes India time through `js/time.js`.
 - Errors: raise `app.core.errors.AppError(code, message, status, details)`; never return ad hoc
   error bodies. Codes are listed in spec 14.2.
 - Logs: `app.core.logging.get_logger(__name__)`, structured key-value events. Never log tokens,
   OTPs, passwords, QR secrets, bank references or identity documents.
 - Time: read it through `app.core.clock.now()`, never `datetime.now()`; tests freeze it with
   the `frozen_clock` fixture.
+- Idempotent creates: `app.core.idempotency` (`check_key`, `begin`, `finish`) in the same
+  transaction as the effect; store only successes (D38).
 - Routers: use the dependencies in `app.core.deps` (`SessionDep`, `PrincipalDep`,
   `require(Capability.X)`, `AdminDep`, `MetaDep`). Permissions come only from the matrix in
   `app/core/auth.py`; never check role names in a router or service.
@@ -89,8 +94,8 @@ another project on this Mac: use `API_PORT=8001 make up`.
 | G0 | Scaffold: layout, compose, config, logging, request IDs, error envelope, health/ready/metrics, Alembic baseline, CI, lint/types, import-linter, this file | Done (approved) |
 | G1 | Identity, RBAC, audit logs, outbox + worker, rate limiting | Done (approved) |
 | G2 | Host onboarding, listings, uploads, admin verification, field encryption | Done (approved) |
-| G3 | Geo discovery, seed (10k listings), first app pages | Done (awaiting owner approval) |
-| G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Not started |
+| G3 | Geo discovery, seed (10k listings), first app pages | Done (approved) |
+| G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Done (awaiting approval) |
 | G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Not started |
 | G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Not started |
 | G7 | Penalties, notifications, scheduled jobs | Not started |

@@ -118,6 +118,34 @@
   margin-bottom: 0;
 }
 
+/* A date and time needs the panel's full width to show in full. */
+.filters__row--stack {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.filters__sublabel {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.filters__time {
+  padding-right: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.filters__hint {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.filters__group .field__message:empty {
+  display: none;
+}
+
 /* ---------- Results ---------- */
 .results {
   margin-top: var(--space-4);

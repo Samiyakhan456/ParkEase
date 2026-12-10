@@ -25,6 +25,8 @@ from app.core.redis import make_redis
 from app.core.request_context import RequestContextMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.storage import LocalStorage
+from app.modules.availability.router import router as availability_router
+from app.modules.booking.router import router as booking_router
 from app.modules.geo.cache import GeoCache
 from app.modules.geo.geocoding import make_geocoder
 from app.modules.geo.router import router as geo_router
@@ -94,6 +96,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(host_router, tags=["hosts"])
     api.include_router(listing_router, tags=["listings"])
     api.include_router(geo_router, tags=["search"])
+    api.include_router(availability_router, tags=["availability"])
+    api.include_router(booking_router, tags=["bookings"])
     api.include_router(public_config_router)
     app.include_router(api)
 

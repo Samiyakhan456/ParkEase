@@ -294,8 +294,16 @@ def test_invalidation_handlers_are_registered_and_tolerate_missing_listings(
     session_factory: sessionmaker[Session], redis_client: Redis
 ) -> None:
     registry = build_registry()
-    for topic in ("created", "updated", "activated", "deactivated", "moderated"):
-        assert len(registry.handlers_for(f"listing.{topic}")) == 1
+    for topic in (
+        "listing.created",
+        "listing.updated",
+        "listing.activated",
+        "listing.deactivated",  # the Booking module listens too (LIST-R4)
+        "listing.moderated",
+        "availability.changed",
+    ):
+        handlers = registry.handlers_for(topic)
+        assert sum(handler.__name__ == "listing_changed" for handler in handlers) == 1, topic
     cache = GeoCache(redis_client, nearby_ttl_seconds=60)
     with session_factory() as session:
         assert geo_service.invalidate_listing(session, cache, uuid.uuid4()) is False

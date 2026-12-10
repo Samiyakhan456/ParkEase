@@ -1,6 +1,7 @@
 """Module boundary rules (spec 6.2), enforced with import-linter (mandatory test 14)."""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,27 @@ def test_the_project_keeps_every_import_contract() -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "0 broken" in result.stdout
+
+
+def test_only_the_booking_module_changes_bookings_BOOK_R1() -> None:
+    """BOOK-R1: only app.modules.booking imports the booking models, and no other code writes
+    the booking tables with SQL. Other modules go through `booking.service`."""
+    graph = grimp.build_graph("app", cache_dir=None)
+    outside = {
+        module
+        for model in ("app.modules.booking.models",)
+        for module in graph.find_modules_that_directly_import(model)
+        if not module.startswith("app.modules.booking")
+    }
+    assert outside == set()
+    writes = re.compile(r"\b(UPDATE|INSERT INTO|DELETE FROM)\s+(bookings|booking_status_history)\b")
+    booking_package = ROOT / "app" / "modules" / "booking"
+    offenders = [
+        str(path.relative_to(ROOT))
+        for path in (ROOT / "app").rglob("*.py")
+        if not path.is_relative_to(booking_package) and writes.search(path.read_text())
+    ]
+    assert offenders == []
 
 
 @pytest.fixture

@@ -4,8 +4,13 @@ from sqlalchemy import create_engine, pool
 from sqlalchemy.schema import SchemaItem
 
 # Every model module is imported so autogenerate sees all tables.
+import app.core.analytics
 import app.core.audit
+import app.core.idempotency
 import app.core.outbox
+import app.core.platform_config
+import app.modules.availability.models
+import app.modules.booking.models
 import app.modules.geo.models
 import app.modules.host.models
 import app.modules.identity.models

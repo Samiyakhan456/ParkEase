@@ -11,6 +11,7 @@ import math
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -21,6 +22,7 @@ from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.metrics import CACHE_LOOKUPS
 from app.core.rate_limit import RateLimiter, Rule
+from app.modules.booking import service as booking_service
 from app.modules.geo import geohash
 from app.modules.geo.cache import GeoCache
 from app.modules.geo.geocoding import Geocoder, GeocoderUnavailable
@@ -50,6 +52,8 @@ SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 PLACE_LOOKUP_UPSTREAM = Rule("place_lookup_upstream", 1, 1.0)
 _METRES_PER_DEGREE_LATITUDE = 110_574.0  # the smallest value (at the equator): widest box
 _METRES_PER_DEGREE_LONGITUDE_AT_EQUATOR = 111_320.0
+START_LEEWAY = timedelta(seconds=60)  # as for bookings (BOOK-R3)
+MAX_WINDOW = timedelta(days=400)
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,40 @@ def _check_point(latitude: float, longitude: float) -> None:
 
 def _invalid(message: str, **details: Any) -> AppError:
     return AppError("VALIDATION_ERROR", message, 422, details)
+
+
+def _invalid_time(message: str) -> AppError:
+    return AppError("INVALID_TIME_RANGE", message, 422)
+
+
+def _window(params: NearbyParams | BboxParams) -> tuple[datetime, datetime] | None:
+    """GEO-F10: the availability window, if the search has one."""
+    if params.start is None or params.end is None:
+        return None
+    if params.end <= params.start:
+        raise _invalid_time("The end must be later than the start.")
+    if params.end - params.start > MAX_WINDOW:
+        raise _invalid_time("Search a window of at most 400 days.")
+    if params.start < clock.now() - START_LEEWAY:
+        raise _invalid_time("The start is in the past. Choose a time from now on.")
+    return params.start, params.end
+
+
+def _available_among(
+    session: Session,
+    area: Circle | Box,
+    filters: SpotFilters,
+    among: list[uuid.UUID] | None,
+    window: tuple[datetime, datetime] | None,
+) -> list[uuid.UUID] | None:
+    """Narrow the candidates to listings a booking for the window would get a space on (the
+    Booking module applies the same rules as when it books, so the two agree)."""
+    if window is None:
+        return among
+    capacities = listing_service.live_spot_capacities(
+        session, area=area, filters=filters, among=among
+    )
+    return sorted(booking_service.available_spot_ids(session, capacities, *window))
 
 
 def _filters(params: NearbyParams | BboxParams) -> SpotFilters:
@@ -201,6 +239,7 @@ def _record(
 
 def _filters_document(kind: str, params: NearbyParams | BboxParams) -> dict[str, Any]:
     values = params.model_dump(
+        mode="json",
         include={
             "parking_type",
             "features",
@@ -208,6 +247,8 @@ def _filters_document(kind: str, params: NearbyParams | BboxParams) -> dict[str,
             "booking_type",
             "min_price_paise",
             "max_price_paise",
+            "start",
+            "end",
             "sort",
         },
         exclude_none=True,
@@ -257,9 +298,11 @@ def search_nearby(
             max_radius_m=settings.search_max_radius_m,
         )
     filters = _filters(params)
+    window = _window(params)
     origin = (params.lat, params.lng)
     circle = Circle(params.lat, params.lng, radius_m)
     among = _cached_candidates(session, cache, circle, radius_m, filters)
+    among = _available_among(session, circle, filters, among, window)
     page = listing_service.find_live_spots(
         session,
         origin=origin,
@@ -294,15 +337,18 @@ def search_bbox(
             max_bbox_degrees=limit,
         )
     filters = _filters(params)
+    window = _window(params)
     origin = ((params.min_lat + params.max_lat) / 2, (params.min_lng + params.max_lng) / 2)
+    box = Box(params.min_lat, params.min_lng, params.max_lat, params.max_lng)
     page = listing_service.find_live_spots(
         session,
         origin=origin,
-        area=Box(params.min_lat, params.min_lng, params.max_lat, params.max_lng),
+        area=box,
         filters=filters,
         sort=params.sort,
         limit=params.limit,
         offset=params.offset,
+        among=_available_among(session, box, filters, None, window),
     )
     if params.offset == 0:
         document = _filters_document("bbox", params)

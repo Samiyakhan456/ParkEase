@@ -15,7 +15,7 @@ transaction.
 """
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
@@ -62,6 +62,10 @@ LISTING_DEACTIVATED = "listing.deactivated"
 LISTING_MODERATED = "listing.moderated"
 
 ModerationAction = Literal["verify", "reject", "suspend"]
+# Reads the highest capacity slot held by a current or future booking of a listing (0: none).
+# The Booking module provides it; the router passes it in, so the two services do not import
+# each other (DECISIONS D33).
+BookedSlotReader = Callable[[Session, uuid.UUID], int]
 
 # Edits that send an approved (or rejected) listing back to moderation.
 _REVIEWED_FIELDS = frozenset(
@@ -299,12 +303,26 @@ def update_listing(
     listing_id: uuid.UUID,
     data: UpdateListingRequest,
     meta: RequestMeta,
+    *,
+    highest_booked_slot: BookedSlotReader,
 ) -> ListingResponse:
+    # The row lock also waits for bookings in flight (they hold it FOR SHARE, spec 10).
     spot, standing = _own_listing(session, principal, listing_id, lock=True)
     if standing.verification_status == "SUSPENDED":
         raise _host_suspended()
     requested = data.model_dump(exclude_unset=True)
     before = _snapshot(spot)
+    new_capacity = requested.get("capacity")
+    if new_capacity is not None and new_capacity < spot.capacity:
+        held = highest_booked_slot(session, spot.id)
+        if new_capacity < held:  # LIST-R6
+            raise AppError(
+                "CAPACITY_CONFLICT",
+                f"Space {held} is booked, so capacity cannot go below {held} until that "
+                "booking ends or is cancelled.",
+                409,
+                {"highest_booked_slot": held},
+            )
 
     if "latitude" in requested:
         latitude, longitude = requested.pop("latitude"), requested.pop("longitude")
@@ -320,8 +338,7 @@ def update_listing(
         raise AppError(
             "VALIDATION_ERROR", "Keep at least one of the hourly, daily or monthly prices.", 422
         )
-    # LIST-R5 (price snapshots) and LIST-R6 (capacity against booked slots) arrive with
-    # bookings in Gate 4.
+    # LIST-R5: bookings keep the prices snapshotted when they were made.
     session.flush()  # reloads the coordinates computed from `location`
 
     after = _snapshot(spot)
@@ -475,13 +492,21 @@ def activate(
 
 
 def deactivate(
-    session: Session, principal: Principal, listing_id: uuid.UUID, meta: RequestMeta
+    session: Session,
+    principal: Principal,
+    listing_id: uuid.UUID,
+    meta: RequestMeta,
+    *,
+    cancel_existing: bool = False,
 ) -> ListingResponse:
-    """LIST-R3: an inactive listing takes no new bookings. Existing bookings are honoured
-    (LIST-R4); the option to cancel them arrives with bookings in Gate 4."""
+    """LIST-R3: an inactive listing takes no new bookings. LIST-R4: existing bookings are
+    honoured, unless the host asks to cancel them (`cancel_existing`); the Booking module
+    then cancels them from the outbox with a full refund. Asking again on a listing that is
+    already off cancels the bookings that remain."""
     spot, standing = _own_listing(session, principal, listing_id, lock=True)
-    if not spot.is_active:
+    if not spot.is_active and not cancel_existing:
         return to_response(spot, standing)
+    was_active = spot.is_active
     spot.is_active = False
     session.flush()
     _record(
@@ -491,12 +516,16 @@ def deactivate(
         principal,
         Capability.MANAGE_OWN_LISTINGS,
         meta,
-        {"is_active": True},
-        {"is_active": False},
+        {"is_active": was_active},
+        {"is_active": False, "cancel_existing": cancel_existing},
     )
-    outbox.publish(session, LISTING_DEACTIVATED, _payload(spot, reason="host"))
+    outbox.publish(
+        session,
+        LISTING_DEACTIVATED,
+        _payload(spot, reason="host", cancel_existing=cancel_existing),
+    )
     session.commit()
-    log.info("listing.deactivated", listing_id=str(spot.id))
+    log.info("listing.deactivated", listing_id=str(spot.id), cancel_existing=cancel_existing)
     return to_response(spot, standing)
 
 
@@ -837,3 +866,132 @@ def location_of(session: Session, listing_id: uuid.UUID) -> tuple[float, float] 
         select(ParkingSpot.latitude, ParkingSpot.longitude).where(ParkingSpot.id == listing_id)
     ).first()
     return None if row is None else (float(row[0]), float(row[1]))
+
+
+# ---------- for the Booking and Availability modules (spec 8.5, 8.6, 10) ----------
+
+
+@dataclass(frozen=True)
+class BookableSpot:
+    """What booking needs to know about a listing: rates, vehicles, capacity and whether it
+    takes bookings now (LIST-R2/R3)."""
+
+    id: uuid.UUID
+    host_id: uuid.UUID
+    host_user_id: uuid.UUID | None
+    title: str
+    capacity: int
+    currency: str
+    rates: dict[str, int]  # offered booking types only: HOURLY/DAILY/MONTHLY -> paise
+    vehicle_types: frozenset[str]
+    live: bool
+    commission_bps: int | None  # the host's own rate; None: the platform default
+
+
+def _bookable(spot: ParkingSpot, standing: HostStanding | None) -> BookableSpot:
+    rates = {
+        booking_type: rate
+        for booking_type, rate in (
+            ("HOURLY", spot.price_hourly_paise),
+            ("DAILY", spot.price_daily_paise),
+            ("MONTHLY", spot.price_monthly_paise),
+        )
+        if rate is not None
+    }
+    return BookableSpot(
+        id=spot.id,
+        host_id=spot.host_id,
+        host_user_id=None if standing is None else standing.user_id,
+        title=spot.title,
+        capacity=spot.capacity,
+        currency=spot.currency,
+        rates=rates,
+        vehicle_types=frozenset(spot.supported_vehicle_types),
+        live=_is_live(spot, standing),
+        commission_bps=None if standing is None else standing.commission_bps,
+    )
+
+
+def lock_for_booking(session: Session, listing_id: uuid.UUID) -> BookableSpot | None:
+    """Spec 10 step 2: read the listing under `FOR SHARE`. Bookings run side by side, while
+    a capacity change, deactivation or availability change (which take the row FOR UPDATE)
+    waits for them, and they wait for it."""
+    spot = session.execute(
+        select(ParkingSpot).where(ParkingSpot.id == listing_id).with_for_update(read=True)
+    ).scalar_one_or_none()
+    if spot is None:
+        return None
+    return _bookable(spot, host_service.get_standing(session, spot.host_id))
+
+
+def bookable_spot(
+    session: Session, listing_id: uuid.UUID, principal: Principal | None = None
+) -> BookableSpot:
+    """A listing for quotes and availability reads: live listings for everyone, and also
+    listings that are not live for their owner and admins (404 otherwise)."""
+    spot = session.get(ParkingSpot, listing_id)
+    if spot is None:
+        raise _not_found()
+    standing = host_service.get_standing(session, spot.host_id)
+    bookable = _bookable(spot, standing)
+    if bookable.live:
+        return bookable
+    if principal is not None and (
+        principal.can(Capability.ADMINISTER)
+        or (standing is not None and standing.user_id == principal.user_id)
+    ):
+        return bookable
+    raise _not_found()
+
+
+def lock_own_listing(session: Session, principal: Principal, listing_id: uuid.UUID) -> BookableSpot:
+    """The caller's own listing, locked FOR UPDATE for an availability change (AVAIL-F1..F3):
+    it waits for bookings in flight, so its conflict check sees them (AVAIL-R5)."""
+    spot, standing = _own_listing(session, principal, listing_id, lock=True)
+    if standing.verification_status == "SUSPENDED":
+        raise _host_suspended()
+    return _bookable(spot, standing)
+
+
+def own_listing(session: Session, principal: Principal, listing_id: uuid.UUID) -> BookableSpot:
+    """The caller's own listing (404 for anyone else's), without a lock."""
+    spot, standing = _own_listing(session, principal, listing_id)
+    return _bookable(spot, standing)
+
+
+def listing_cards(
+    session: Session, listing_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, ListingCard]:
+    """Card data (title, address, place, photo) for bookings, whatever the listings' status."""
+    if not listing_ids:
+        return {}
+    spots = session.execute(select(ParkingSpot).where(ParkingSpot.id.in_(list(listing_ids))))
+    return {spot.id: _card(spot) for spot in spots.scalars()}
+
+
+def listing_ids_of_host(session: Session, host_id: uuid.UUID) -> list[uuid.UUID]:
+    return list(
+        session.execute(select(ParkingSpot.id).where(ParkingSpot.host_id == host_id)).scalars()
+    )
+
+
+def live_spot_capacities(
+    session: Session,
+    *,
+    area: Circle | Box,
+    filters: SpotFilters,
+    among: Collection[uuid.UUID] | None = None,
+) -> dict[uuid.UUID, int]:
+    """Capacity of every live listing in `area` that matches `filters` (prices included): the
+    candidates of a search with an availability window (GEO-F10)."""
+    if among is not None and not among:
+        return {}
+    conditions = [
+        *_live_conditions(session),
+        *_filter_conditions(filters, prices=True),
+        _within(area),
+    ]
+    if among is not None:
+        conditions.append(ParkingSpot.id.in_(list(among)))
+    rows = session.execute(select(ParkingSpot.id, ParkingSpot.capacity).where(*conditions))
+    return {row[0]: int(row[1]) for row in rows}

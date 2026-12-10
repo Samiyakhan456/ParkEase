@@ -13,6 +13,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from geoalchemy2 import WKTElement
 from PIL import Image
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import create_access_token
@@ -277,3 +278,114 @@ def live_listing(
     activated = client.post(f"/api/v1/listings/{listing['id']}/activate", headers=headers)
     assert activated.status_code == 200, activated.text
     return headers, host_id, dict(activated.json())
+
+
+# ---------- bookings ----------
+
+
+def window(
+    now: datetime,
+    *,
+    starts_in: timedelta = timedelta(days=1),
+    lasts: timedelta = timedelta(hours=2),
+) -> tuple[datetime, datetime]:
+    start = now + starts_in
+    return start, start + lasts
+
+
+def booking_body(
+    listing_id: uuid.UUID | str,
+    start: datetime,
+    end: datetime,
+    *,
+    booking_type: str = "HOURLY",
+    vehicle_type: str = "CAR",
+) -> dict[str, Any]:
+    return {
+        "listing_id": str(listing_id),
+        "booking_type": booking_type,
+        "start_time": start.isoformat(),
+        "end_time": end.isoformat(),
+        "vehicle_type": vehicle_type,
+    }
+
+
+def book(
+    client: TestClient,
+    headers: dict[str, str],
+    listing_id: uuid.UUID | str,
+    start: datetime,
+    end: datetime,
+    *,
+    key: str | None = None,
+    **options: str,
+) -> Any:
+    """POST /bookings with a fresh Idempotency-Key (or the given one); returns the response."""
+    return client.post(
+        "/api/v1/bookings",
+        headers={**headers, "Idempotency-Key": key or uuid.uuid4().hex},
+        json=booking_body(listing_id, start, end, **options),
+    )
+
+
+def owner_headers(
+    settings: Settings, session_factory: sessionmaker[Session], listing_id: uuid.UUID
+) -> dict[str, str]:
+    """Bearer headers of the host who owns the listing."""
+    with session_factory() as session:
+        user_id = session.execute(
+            select(Host.user_id)
+            .join(ParkingSpot, ParkingSpot.host_id == Host.id)
+            .where(ParkingSpot.id == listing_id)
+        ).scalar_one()
+    return bearer(settings, user_id)
+
+
+def insert_booking(
+    session_factory: sessionmaker[Session],
+    listing_id: uuid.UUID,
+    user_id: uuid.UUID,
+    start: datetime,
+    end: datetime,
+    *,
+    status: str = "CONFIRMED",
+    slot_index: int = 1,
+    amount_paise: int = 10_000,
+    reserved_until: datetime | None = None,
+) -> uuid.UUID:
+    """A booking in any status, straight into the table (state-machine and race tests)."""
+    from app.modules.booking.models import Booking
+
+    booking_id = uuid.uuid4()
+    snapshot = {
+        "version": 1,
+        "currency": "INR",
+        "booking_type": "HOURLY",
+        "rates": {"HOURLY": amount_paise},
+        "unit": "hour",
+        "units": 1,
+        "unit_price_paise": amount_paise,
+        "amount_paise": amount_paise,
+        "commission_bps": 1000,
+        "cancellation_policy": {"full_refund_hours_before": 2, "partial_refund_bps": 5000},
+        "penalty_policy": {"grace_minutes": 10, "block_minutes": 15, "fee_per_block_paise": 5000},
+    }
+    with session_factory() as session:
+        session.add(
+            Booking(
+                id=booking_id,
+                user_id=user_id,
+                spot_id=listing_id,
+                slot_index=slot_index,
+                booking_type="HOURLY",
+                start_time=start,
+                end_time=end,
+                status=status,
+                vehicle_type="CAR",
+                amount_paise=amount_paise,
+                pricing_snapshot=snapshot,
+                reserved_until=reserved_until,
+            )
+        )
+        session.commit()
+    return booking_id

@@ -3,10 +3,24 @@
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
+from app.core.platform_config import PlatformConfigEntry
 from app.main import create_app
 from tests.conftest import make_settings
+
+DEFAULT_BOOKING = {
+    "timezone": "Asia/Kolkata",
+    "min_duration_minutes": 60,
+    "hourly_max_hours": 24,
+    "daily_max_days": 30,
+    "monthly_max_months": 12,
+    "max_advance_days": 365,
+    "hold_minutes": 10,
+    "cancellation": {"full_refund_hours_before": 2, "partial_refund_bps": 5000},
+    "overstay": {"grace_minutes": 10, "block_minutes": 15, "fee_per_block_paise": 5000},
+}
 
 
 def test_public_config_gives_the_map_and_search_defaults(client: TestClient) -> None:
@@ -21,8 +35,31 @@ def test_public_config_gives_the_map_and_search_defaults(client: TestClient) -> 
             "max_bbox_degrees": 1.0,
             "max_page_size": 100,
         },
+        "booking": DEFAULT_BOOKING,
         "place_search_enabled": False,
     }
+
+
+def test_public_booking_terms_follow_platform_config(
+    client: TestClient, session_factory: sessionmaker[Session]
+) -> None:
+    with session_factory() as session:
+        session.add_all(
+            [
+                PlatformConfigEntry(key="reservation_ttl_minutes", value=15),
+                PlatformConfigEntry(
+                    key="cancellation_policy",
+                    value={"full_refund_hours_before": 24, "partial_refund_bps": 2500},
+                ),
+                PlatformConfigEntry(key="penalty_policy", value={"grace_minutes": "soon"}),
+            ]
+        )
+        session.commit()
+    booking = client.get("/api/v1/config/public").json()["booking"]
+    assert booking["hold_minutes"] == 15
+    assert booking["cancellation"] == {"full_refund_hours_before": 24, "partial_refund_bps": 2500}
+    # A malformed row is ignored (and logged): the default stays in force.
+    assert booking["overstay"] == DEFAULT_BOOKING["overstay"]
 
 
 def test_public_config_follows_the_settings(settings: Settings) -> None:

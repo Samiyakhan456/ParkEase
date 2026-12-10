@@ -80,10 +80,59 @@
           </section>
         </div>
 
-        <aside class="booking-panel" aria-labelledby="prices-title">
-          <h2 class="booking-panel__title" id="prices-title">Prices</h2>
-          <ul class="rates" role="list" data-rates></ul>
-          <p class="booking-panel__note">Online booking is coming soon.</p>
+        <aside class="booking-panel" aria-labelledby="booking-title">
+          <h2 class="booking-panel__title" id="booking-title">Book this space</h2>
+          <ul class="rates" role="list" aria-label="Prices" data-rates></ul>
+
+          <form class="booking-form" data-booking-form novalidate>
+            <div class="field">
+              <label class="field__label" for="booking-type">Booking</label>
+              <select class="input select" id="booking-type" name="booking_type" data-booking-type></select>
+            </div>
+            <div class="booking-form__times">
+              <div class="field">
+                <label class="field__label" for="booking-start">From</label>
+                <input class="input" id="booking-start" name="start" type="datetime-local" aria-describedby="booking-time-hint booking-message" data-booking-start>
+              </div>
+              <div class="field" data-end-field>
+                <label class="field__label" for="booking-end">Until</label>
+                <input class="input" id="booking-end" name="end" type="datetime-local" aria-describedby="booking-time-hint booking-message" data-booking-end>
+              </div>
+              <div class="field" data-months-field hidden>
+                <label class="field__label" for="booking-months">For</label>
+                <select class="input select" id="booking-months" name="months" data-booking-months></select>
+              </div>
+            </div>
+            <p class="booking-form__hint" id="booking-time-hint">Times are India time (IST).</p>
+            <div class="field">
+              <label class="field__label" for="booking-vehicle">Vehicle</label>
+              <select class="input select" id="booking-vehicle" name="vehicle_type" data-booking-vehicle></select>
+            </div>
+            <p class="field__message field__message--error" id="booking-message" data-booking-message></p>
+
+            <div class="quote" data-quote aria-live="polite" aria-busy="false">
+              <p class="quote__status" data-quote-status></p>
+              <dl class="quote__lines" data-quote-lines hidden>
+                <div class="quote__line"><dt data-quote-unit></dt><dd data-quote-subtotal></dd></div>
+                <div class="quote__line quote__line--total"><dt>Total</dt><dd data-quote-total></dd></div>
+              </dl>
+              <div class="quote__windows" data-quote-windows hidden>
+                <p class="quote__windows-title">Free next</p>
+                <ul class="quote__windows-list" role="list" data-quote-windows-list></ul>
+              </div>
+            </div>
+
+            <div class="terms" data-terms hidden>
+              <h3 class="terms__title">If you cancel</h3>
+              <p data-terms-cancel></p>
+              <h3 class="terms__title">If you stay longer</h3>
+              <p data-terms-overstay></p>
+              <p class="terms__hold" data-terms-hold></p>
+            </div>
+
+            <button class="button booking-form__submit" type="submit" disabled aria-describedby="reserve-note">Reserve and pay</button>
+            <p class="booking-panel__note" id="reserve-note">Reserving opens once sign-in and payment are ready on ParkEase.</p>
+          </form>
         </aside>
       </div>
     </article>

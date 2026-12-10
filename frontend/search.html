@@ -61,6 +61,22 @@
           Filters <span class="filters__count" data-filter-count></span>
         </button>
         <div class="filters__body" id="filters-body">
+          <fieldset class="filters__group" aria-describedby="when-hint when-message">
+            <legend class="field__label">When (India time)</legend>
+            <div class="filters__row filters__row--stack">
+              <div class="field">
+                <label class="filters__sublabel" for="when-start">From</label>
+                <input class="input filters__time" id="when-start" name="start" type="datetime-local">
+              </div>
+              <div class="field">
+                <label class="filters__sublabel" for="when-end">Until</label>
+                <input class="input filters__time" id="when-end" name="end" type="datetime-local">
+              </div>
+            </div>
+            <p class="filters__hint" id="when-hint">Leave empty to see every space, booked or not.</p>
+            <p class="field__message field__message--error" id="when-message" data-when-message></p>
+          </fieldset>
+
           <fieldset class="filters__group">
             <legend class="field__label">Type of space</legend>
             <div class="chips">

@@ -375,8 +375,9 @@ def test_results_carry_what_a_card_shows_and_nothing_private(
         ({"min_price_paise": 5000, "max_price_paise": 4000}, "VALIDATION_ERROR"),
         ({"parking_type": "ROOFTOP"}, "VALIDATION_ERROR"),
         ({"sort": "rating"}, "VALIDATION_ERROR"),
-        # GEO-F10 (availability) arrives with Gate 4: refused rather than silently ignored.
-        ({"start": "2026-12-20T10:00:00Z", "end": "2026-12-20T12:00:00Z"}, "VALIDATION_ERROR"),
+        # Unknown parameters are refused rather than silently ignored. (The availability
+        # window, GEO-F10, is tested in test_geo_availability.py.)
+        ({"available_from": "2026-12-20T10:00:00Z"}, "VALIDATION_ERROR"),
     ],
 )
 def test_nearby_rejects_bad_parameters(

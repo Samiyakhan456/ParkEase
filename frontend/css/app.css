@@ -79,7 +79,8 @@
   color: var(--color-accent);
 }
 
-.button[aria-disabled="true"] {
+.button[aria-disabled="true"],
+.button:disabled {
   border-color: rgb(var(--color-text-rgb) / 0.15);
   background: rgb(var(--color-text-rgb) / 0.06);
   box-shadow: none;

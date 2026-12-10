@@ -1,7 +1,8 @@
 // search.html: map-first discovery (spec 15.4, GEO-F1..F12).
 // Left: place search, filters and the result list. Right: the map with price pins.
-// The page URL keeps the search (place, filters), so it can be reloaded or shared;
-// a position from "Use my location" is never written to the URL.
+// The page URL keeps the search (place, filters, time window), so it can be reloaded or
+// shared; a position from "Use my location" is never written to the URL. With a time window
+// (GEO-F10) only spaces free for all of it are listed, and listing links carry the window.
 import { apiGet } from '../api.js';
 import { spaceArt } from '../art.js';
 import {
@@ -10,6 +11,7 @@ import {
 } from '../format.js';
 import { initLayout } from '../layout.js';
 import { circleBounds, clusterGroup, createMap, placePin, pricePin } from '../map.js';
+import { addHours, fromLocalValue, toLocalValue } from '../time.js';
 
 initLayout({ current: 'search' });
 
@@ -49,6 +51,9 @@ const dom = {
   priceMessage: $('[data-price-message]'),
   minPrice: $('#min-price'),
   maxPrice: $('#max-price'),
+  whenStart: $('#when-start'),
+  whenEnd: $('#when-end'),
+  whenMessage: $('[data-when-message]'),
   radiusField: $('[data-radius-field]'),
   clearFilters: $('[data-clear-filters]'),
   summary: $('[data-summary]'),
@@ -65,8 +70,9 @@ const dom = {
 
 const emptyFilters = () => ({
   parking_type: [], features: [], vehicle_type: '', booking_type: '',
-  min_price: '', max_price: '', sort: 'distance',
+  min_price: '', max_price: '', start: '', end: '', sort: 'distance',
 });
+const DEFAULT_WINDOW_HOURS = 2;
 
 const state = {
   config: FALLBACK_CONFIG,
@@ -121,6 +127,7 @@ function readUrl() {
     booking_type: one('booking_type'),
     min_price: wholeRupees(params.get('min_price')),
     max_price: wholeRupees(params.get('max_price')),
+    ...readWindowParams(params),
     sort: one('sort') || 'distance',
   };
   const radius = Number(params.get('radius_m'));
@@ -138,6 +145,14 @@ function readUrl() {
   return (params.get('q') || '').trim().slice(0, 100);
 }
 
+// A window from the URL is kept only if it is complete, ordered and not yet started.
+function readWindowParams(params) {
+  const start = fromLocalValue(params.get('start'));
+  const end = fromLocalValue(params.get('end'));
+  if (!start || !end || end <= start || start < new Date()) return { start: '', end: '' };
+  return { start: toLocalValue(start), end: toLocalValue(end) };
+}
+
 function writeUrl() {
   const params = new URLSearchParams();
   if (state.mode === 'bbox') {
@@ -151,7 +166,7 @@ function writeUrl() {
   const f = state.filters;
   for (const value of f.parking_type) params.append('parking_type', value);
   for (const value of f.features) params.append('features', value);
-  for (const name of ['vehicle_type', 'booking_type', 'min_price', 'max_price']) {
+  for (const name of ['vehicle_type', 'booking_type', 'min_price', 'max_price', 'start', 'end']) {
     if (f[name] !== '') params.set(name, f[name]);
   }
   if (f.sort !== 'distance') params.set('sort', f.sort);
@@ -172,6 +187,9 @@ function syncForm() {
   dom.filters.elements.radius_m.value = String(state.radius);
   dom.minPrice.value = f.min_price;
   dom.maxPrice.value = f.max_price;
+  dom.whenStart.value = f.start;
+  dom.whenEnd.value = f.end;
+  showWindowProblem('');
   dom.priceMessage.textContent = '';
   dom.minPrice.setAttribute('aria-invalid', 'false');
   dom.maxPrice.setAttribute('aria-invalid', 'false');
@@ -181,7 +199,8 @@ function syncForm() {
 function activeFilterCount() {
   const f = state.filters;
   return f.parking_type.length + f.features.length + (f.vehicle_type ? 1 : 0)
-    + (f.booking_type ? 1 : 0) + (f.min_price !== '' || f.max_price !== '' ? 1 : 0);
+    + (f.booking_type ? 1 : 0) + (f.min_price !== '' || f.max_price !== '' ? 1 : 0)
+    + (f.start ? 1 : 0);
 }
 
 function updateFilterChrome() {
@@ -211,7 +230,42 @@ function readPrices() {
   return true;
 }
 
-function readFilters() {
+function showWindowProblem(problem) {
+  dom.whenMessage.textContent = problem;
+  dom.whenStart.setAttribute('aria-invalid', String(Boolean(problem)));
+  dom.whenEnd.setAttribute('aria-invalid', String(Boolean(problem)));
+}
+
+// Returns false (and explains) when the time window cannot be searched. Choosing a start
+// with no end (or an end before it) fills in an end two hours later.
+function readWindow(changed) {
+  let start = fromLocalValue(dom.whenStart.value);
+  let end = fromLocalValue(dom.whenEnd.value);
+  if (changed === dom.whenStart && start && (!end || end <= start)) {
+    end = addHours(start, DEFAULT_WINDOW_HOURS);
+    dom.whenEnd.value = toLocalValue(end);
+  }
+  const startEmpty = dom.whenStart.value === '';
+  const endEmpty = dom.whenEnd.value === '';
+  let problem = '';
+  if (startEmpty && endEmpty) {
+    start = null;
+    end = null;
+  } else if (!start || !end) {
+    problem = 'Choose both when you arrive and when you leave.';
+  } else if (end <= start) {
+    problem = 'The end must be later than the start.';
+  } else if (start < new Date(Date.now() - 60_000)) {
+    problem = 'The start is in the past. Choose a time from now on.';
+  }
+  showWindowProblem(problem);
+  if (problem) return false;
+  state.filters.start = start ? toLocalValue(start) : '';
+  state.filters.end = end ? toLocalValue(end) : '';
+  return true;
+}
+
+function readFilters(changed = null) {
   const form = dom.filters.elements;
   const checked = (name) => [...dom.filters.querySelectorAll(`input[name="${name}"]:checked`)]
     .map((input) => input.value);
@@ -224,18 +278,19 @@ function readFilters() {
   });
   state.radius = Number(form.radius_m.value);
   const pricesOk = readPrices();
+  const windowOk = readWindow(changed);
   updateFilterChrome();
-  return pricesOk;
+  return pricesOk && windowOk;
 }
 
-function onFiltersChanged() {
-  if (readFilters()) runSearch();
+function onFiltersChanged(changed = null) {
+  if (readFilters(changed)) runSearch();
 }
 
 let priceTimer;
 dom.filters.addEventListener('change', (event) => {
   if (event.target === dom.minPrice || event.target === dom.maxPrice) return; // see 'input'
-  onFiltersChanged();
+  onFiltersChanged(event.target);
 });
 dom.filters.addEventListener('input', (event) => {
   if (event.target !== dom.minPrice && event.target !== dom.maxPrice) return;
@@ -269,6 +324,8 @@ function apiParams(offset) {
     booking_type: f.booking_type,
     min_price_paise: f.min_price === '' ? '' : f.min_price * 100,
     max_price_paise: f.max_price === '' ? '' : f.max_price * 100,
+    start: f.start ? fromLocalValue(f.start).toISOString() : '',
+    end: f.end ? fromLocalValue(f.end).toISOString() : '',
     sort: f.sort,
     limit: PAGE_SIZE,
     offset,
@@ -318,7 +375,8 @@ async function runSearch({ append = false } = {}) {
 }
 
 function summaryText() {
-  const spaces = state.total === 0 ? 'No spaces' : plural(state.total, 'space');
+  const kind = state.filters.start ? 'free space' : 'space';
+  const spaces = state.total === 0 ? `No ${kind}s` : plural(state.total, kind);
   if (state.mode === 'bbox') return `${spaces} in this map area`;
   const where = state.fromLocation ? ' of you' : state.placeLabel ? ` of ${state.placeLabel}` : '';
   return `${spaces} within ${formatDistance(state.radius)}${where}`;
@@ -333,8 +391,13 @@ function element(tag, className, text) {
   return node;
 }
 
+// The listing's booking panel starts from the searched window, booking type and vehicle.
 function listingUrl(id) {
-  return `listing.html?id=${encodeURIComponent(id)}`;
+  const params = new URLSearchParams({ id });
+  for (const name of ['start', 'end', 'booking_type', 'vehicle_type']) {
+    if (state.filters[name]) params.set(name, state.filters[name]);
+  }
+  return `listing.html?${params}`;
 }
 
 function rateParts(item) {
@@ -476,9 +539,10 @@ function showEmpty() {
   const hint = state.mode === 'bbox'
     ? 'Try fewer filters, or move the map and search again.'
     : 'Try fewer filters, a wider distance or another place.';
+  const when = state.filters.start ? ' Spaces already booked for your times are not shown.' : '';
   dom.state.replaceChildren(
     element('p', 'results__state-title', 'No spaces match here.'),
-    element('p', '', hint),
+    element('p', '', hint + when),
     actions,
   );
   dom.state.hidden = false;
@@ -755,6 +819,9 @@ async function start() {
     state.config = FALLBACK_CONFIG; // search itself will report the problem
   }
   const query = readUrl();
+  const now = toLocalValue(new Date());
+  dom.whenStart.min = now;
+  dom.whenEnd.min = now;
   syncForm();
   dom.placeInput.value = state.placeLabel || query;
   initMap();

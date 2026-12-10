@@ -6,8 +6,9 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 3 of 9** (map search, seed data, the search and listing pages) on top of hosts
-and listings (Gate 2), accounts and roles (Gate 1), the scaffold and the landing page. See
+Status: **Gate 4 of 9** (availability, bookings, reservation expiry, quotes, the booking panel)
+on top of map search and seed data (Gate 3), hosts and listings (Gate 2), accounts and roles
+(Gate 1), the scaffold and the landing page. Payments come next (Gate 5). See
 `CLAUDE.md` for the gate checklist and `ParkEase_Technical_Specification.md` for the full
 specification.
 
@@ -44,7 +45,8 @@ make create-admin email=ops@example.com   # first admin account; asks for the pa
 ```
 
 Then open http://localhost:8000/search.html: search a place or pincode, use your location, or
-move the map and press "Search this area".
+move the map and press "Search this area". Set "When" to see only spaces free at that time,
+and open a space to get a live price for your times in its booking panel.
 
 ```bash
 make venv        # once: .venv with the dev tools
@@ -82,7 +84,15 @@ make down        # stop (data volumes are kept)
 | `GET /search/nearby?lat&lng&radius_m` | Live listings within a radius, nearest first (or cheapest first) |
 | `GET /search/bbox?min_lat&min_lng&max_lat&max_lng` | Live listings in a map area |
 | `GET /search/places?q` | Area, landmark or pincode to coordinates (OpenStreetMap Nominatim, India) |
-| `GET /config/public` | Map centre, currency and search limits for the pages |
+| `GET /config/public` | Map centre, currency, search limits, booking limits and the current cancellation and overstay terms |
+| `GET /listings/{id}/availability?start&end` | Free spaces for a time, why it cannot be booked, and the next free periods |
+| `GET`/`PUT /listings/{id}/availability/rules` | Weekly opening hours, India time (anyone can read; the host replaces) |
+| `GET`/`POST /listings/{id}/availability/blocks`, `DELETE .../blocks/{block_id}` | The host closes a period |
+| `POST /bookings/quote` | Price, free spaces and terms for a time (no sign-in needed) |
+| `POST /bookings` | Book: needs an `Idempotency-Key` header; holds a space for 10 minutes |
+| `GET /bookings`, `GET /bookings/{id}` | Your bookings, newest first (`status=` to filter) |
+| `POST /bookings/{id}/cancel` | Cancel; the answer says what is refunded under the booking's policy |
+| `GET /hosts/me/bookings` | Bookings of your listings (`listing_id=`, `status=`) |
 
 Access tokens last 15 minutes, refresh tokens 7 days. Every request re-checks the account, so a
 suspension takes effect at once. Roles follow the spec's permission matrix (section 3.2), held
@@ -99,7 +109,17 @@ in paise (`min_price_paise`, `max_price_paise`), sorts by distance or price, and
 results at a time. Repeated searches in the same area are served from a Redis cache of
 candidate ids that is always re-checked against the database, so results are never stale; a
 listing change invalidates the cache cells around it (`docs/DECISIONS.md` D25-D28). The search
-page keeps its place and filters in the URL, so a search can be reloaded or shared.
+page keeps its place and filters in the URL, so a search can be reloaded or shared. With
+`start` and `end`, search lists only spaces a booking for that time would get (GEO-F10).
+
+**Bookings.** A listing with capacity N has N numbered spaces; a booking takes one of them for
+a time window. PostgreSQL's exclusion constraint makes a double booking impossible, and the
+booking algorithm (spec 10) tries each free space in turn inside one transaction. A new booking
+is a 10-minute hold (`PENDING`); until payments exist (Gate 5) it stays unpaid and expires,
+which frees the space. Each booking keeps a snapshot of its prices and of the cancellation and
+overstay policies of the moment it was made, so later changes never touch it. Hosts set weekly
+opening hours and block periods; changes that would shut out an existing booking are refused
+with that booking's id. Times are stored in UTC and shown in India time.
 
 ## Layout
 
@@ -107,14 +127,19 @@ page keeps its place and filters in the URL, so a search can be reloaded or shar
 app/core/        shared infrastructure: config, logging, errors, request context, db, redis,
                  metrics, clock, auth (roles, tokens), deps (the permission layer), audit,
                  outbox, rate limiting, messaging (email/SMS), field encryption, file
-                 storage, upload checks, request body limits
+                 storage, upload checks, request body limits, idempotency keys,
+                 platform_config, analytics events, periodic jobs
 app/modules/     domain modules, added gate by gate (boundaries enforced by import-linter)
   identity/      accounts, roles, phone codes, sessions, password reset, suspension
   host/          host profiles, verification documents, admin verification
   listing/       listings, photos, moderation; takes listings offline when a host is suspended
-  geo/           search (radius, map area), the search cache, place lookup, search events
+  geo/           search (radius, map area, time window), the search cache, place lookup,
+                 search events
+  availability/  opening hours, blocked periods, the AVAIL-R5 conflict check
+  booking/       quotes, pricing, the booking algorithm, the state machine, cancellation,
+                 reservation expiry
 app/main.py      FastAPI app factory; serves frontend/ at /
-app/worker.py    worker process: outbox dispatcher (scheduled jobs join it later)
+app/worker.py    worker process: outbox dispatcher and periodic jobs (reservation expiry)
 alembic/         migrations
 frontend/        static site: landing, search and listing pages; vendor/ holds Leaflet
 tests/           unit/, integration/, architecture/
@@ -126,21 +151,38 @@ scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built 
 
 ## Results
 
-| Check | Result (Gate 3) |
+| Check | Result (Gate 4) |
 |---|---|
-| Tests | 514 passed (Gate 2: 387, Gate 1: 202, Gate 0: 37); about 155 s with coverage |
-| Coverage (`app/`) | 99% |
+| Tests | 674 passed (Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 265 s with coverage |
+| Coverage (`app/`) | 99% (booking service 97%, availability service 95%) |
+| Concurrency (spec 10) | see below: no double booking in any run |
+| Bookings | quotes equal the booked amount; every booking type's billing and limits; month ends; refunds at each cancellation boundary; price and policy snapshots; idempotent retries; capacity and hours changes refused over existing bookings; search with a time window agrees with booking on random data |
 | Geo search | radius and box contents checked point by point; distances against known Mumbai landmarks; every filter, both sorts, paging; live-listing rules for every host and listing state; the spatial indexes used (`EXPLAIN`) |
 | Search cache | cached and uncached searches agree on 250 listings and 40 random searches; listing changes invalidate; works with Redis stopped or failing |
 | Permission matrix (spec 3.2) | all 32 cells tested |
-| State machines | every host verification transition (18 pairs) and listing moderation transition (12 pairs) tested |
+| State machines | every booking transition (all 49 status pairs, checked against the spec's table), host verification (18 pairs) and listing moderation (12 pairs) tested |
 | Lint, format, mypy strict (`app/` and the scripts), import contracts (3), `alembic check` | all pass |
-| Seed | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing |
-| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus |
-| `make up` + `make check` from a clean clone (fresh virtualenv and volumes) | pass (seeded the same 10,000 listings, 9,556 live; 514 tests) |
+| Seed (Gate 3) | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing |
+| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline |
+| `make up` + `make check` from a clean clone (fresh virtualenv and volumes) | pass: the fresh database migrated to 0005 on start, seeded the same 10,000 listings (9,556 live), and over HTTP a booking was made, replayed with its key and cancelled; the running worker expired a lapsed hold within 30 s; 674 tests. (Colima shares only the home folder, so the stack ran from the checkout with its own fresh volumes, and the tests from a fresh clone.) |
 | CI | workflow written; not yet run on GitHub (no remote) |
 
-**Search latency** (`make bench`, 10,000 seeded listings, 1,000 searches per scenario over HTTP;
+**Concurrency** (spec 10, `tests/integration/test_booking_concurrency.py`). 100 drivers book the
+same space for the same time at the same moment: a real uvicorn server and real PostgreSQL, 100
+HTTP requests released together by a barrier. Three runs each, same machine as below:
+
+| Test | Result | Time for all 100 |
+|---|---|---|
+| Capacity 1 | 1 created, 99 refused with `409 NO_AVAILABILITY` (and 99 `BOOKING_CONFLICT` rows) | 0.75-0.77 s |
+| Capacity 3 | 3 created on spaces 1, 2 and 3; 97 refused | 0.74-0.81 s |
+| 50 bookings racing the expiry job over a lapsed hold | 1 created, 49 refused, the old hold `EXPIRED` | - |
+| 50 bookings racing the holder's cancellation | at most 1 created, never two on one space | - |
+| 10 parallel retries with one `Idempotency-Key` | one booking, ten identical 201 answers | - |
+
+The first runs found a connection-pool deadlock under this load (D45), fixed before these
+results.
+
+**Search latency** (measured in Gate 3, before the time-window filter; `make bench`, 10,000 seeded listings, 1,000 searches per scenario over HTTP;
 MacBook with Apple M4, 10 cores, 16 GB; the stack in Colima with 4 CPUs and 4 GB; one uvicorn
 worker with `--reload`):
 
@@ -156,10 +198,12 @@ full load test (50 virtual users, bookings and scans) is Gate 8.
 
 ## Known limitations
 
-- Availability, bookings and payments come in later gates. Until bookings exist, search has
-  no start/end filter (GEO-F10), the listing page has no booking panel ("Online booking is
-  coming soon"), and the listing rules about existing bookings (cancel on deactivation, price
-  snapshots, capacity against booked slots) are not implemented.
+- Payments come in Gate 5. Until then a booking is an unpaid 10-minute hold that expires,
+  "Reserve and pay" on the listing page is disabled, nothing is ever `CONFIRMED` except in
+  tests, and cancelling refunds nothing because nothing was paid (D40).
+- Idempotency keys are not yet cleaned up after they expire (Gate 7 scheduled jobs; D38).
+- In this Colima setup the API's auto-reload did not pick up changed code during Gate 4;
+  `docker compose restart api` (and `worker`) does.
 - There are no login, registration, host or admin pages yet (the API works; try it at
   `/docs`). Pages the header and footer link to (login, host dashboard, footer pages) answer
   with a JSON 404.

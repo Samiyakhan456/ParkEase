@@ -1,15 +1,16 @@
 """Search request and response models (spec 8.4).
 
-Query parameters reject unknown names, so a filter this gate does not support yet (the
-availability window `start`/`end`, GEO-F10, comes with Gate 4) is refused instead of being
-silently ignored. Coordinates are any finite number here; the range check happens in the
-service so it answers with the spec's INVALID_LOCATION code.
+Query parameters reject unknown names, so a misspelt or unsupported filter is refused
+instead of being silently ignored. Coordinates are any finite number here; the range check
+happens in the service so it answers with the spec's INVALID_LOCATION code. The availability
+window (`start`, `end`, GEO-F10) is checked there too, with INVALID_TIME_RANGE.
 """
 
 from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from app.core.clock import UtcDatetime
 from app.core.public_config import MAX_PAGE_SIZE
 from app.modules.listing.schemas import (
     MAX_PRICE_PAISE,
@@ -47,9 +48,19 @@ class _SearchParams(BaseModel):
     )
     min_price_paise: PricePaise | None = None
     max_price_paise: PricePaise | None = None
+    start: UtcDatetime | None = Field(
+        None, description="With `end`: only listings with a free space for the whole window"
+    )
+    end: UtcDatetime | None = None
     sort: SortOrder = "distance"
     limit: int = Field(20, ge=1, le=MAX_PAGE_SIZE)
     offset: int = Field(0, ge=0, le=MAX_OFFSET)
+
+    @model_validator(mode="after")
+    def _window_together(self) -> Self:
+        if (self.start is None) != (self.end is None):
+            raise ValueError("Send start and end together")
+        return self
 
     @model_validator(mode="after")
     def _price_range(self) -> Self:

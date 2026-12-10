@@ -268,7 +268,7 @@ host), `IMAGE_LIMIT_REACHED` (409, 8 per listing), `UNSUPPORTED_FILE_TYPE` (415,
 LIST-R4 (the host's `cancel_existing` option on deactivation), LIST-R5 (price snapshots) and
 LIST-R6 (capacity against booked slots) need bookings, which arrive in Gate 4. Until then,
 deactivation takes no options, and price or capacity changes need no checks because nothing
-is booked.
+is booked. *Built in Gate 4: see D35, D41 and D44.*
 
 ### D25. Search parameters and results (Gate 3)
 - **Who is shown:** live listings only (D19), checked in the query itself: switched on,
@@ -288,7 +288,7 @@ is booked.
   Bbox distances are measured from the box centre, which is the response's `origin`.
 - **Unknown parameters are refused** with `VALIDATION_ERROR`, so `start` and `end` (GEO-F10,
   availability) give an error until bookings exist in Gate 4 rather than being silently
-  ignored.
+  ignored. *Gate 4 accepts them: see D42.*
 
 ### D26. Search cache (GEO-R1, Gate 3)
 - **What is cached:** for nearby searches, the ids of candidate listings in a circle around the
@@ -343,7 +343,8 @@ filters actually used and, for bbox searches, the box.
 `GET /api/v1/config/public` (spec 14.3) returns the currency, the map's starting centre and
 zoom (`MAP_CENTER_LAT`, `MAP_CENTER_LNG`, `MAP_ZOOM`, Mumbai by default), the search limits
 and whether place search is on. The penalty policy text and booking limits join it in the
-gates that build them.
+gates that build them. *Gate 4 adds `booking`: the duration limits, hold minutes, and the
+current cancellation and overstay policies (D37).*
 
 ### D31. Seed data (spec 21.1, Gate 3)
 - `make seed` adds 20 verified hosts and 10,000 listings around `SEED_CENTER_LAT/LNG`. Around
@@ -370,6 +371,136 @@ gates that build them.
 stack. It needs the per-IP limit raised (`SEARCH_REQUESTS_PER_MINUTE=100000 make up`), since
 one client sends thousands of searches a minute. Results are in the README. The full load test
 with Locust (spec 16.1) is part of Gate 8.
+
+### D33. Module wiring without import cycles (Gate 4)
+Booking calls the Listing and Availability services, so those two cannot import Booking
+back. Where they need a booking fact, their router passes the Booking function in:
+`update_listing(..., highest_booked_slot=booking_service.highest_booked_slot)` (LIST-R6) and
+`put_rules`/`add_block(..., holding=booking_service.holding_windows)` (AVAIL-R5). LIST-R4 runs
+the other way round, through the outbox: Booking's handler reacts to `listing.deactivated`.
+
+### D34. Opening hours (AVAIL-F1/F2, Gate 4)
+- **Stored as minutes after local midnight** (`start_minute`, `end_minute`, 0-1440) instead of
+  `time` columns: PostgreSQL accepts `24:00` as a time, but psycopg cannot read it back. The
+  API uses `"HH:MM"`, with `"24:00"` for the end of the day.
+- **India time.** Rules are local to Asia/Kolkata, the MVP's only time zone (the column is
+  there for later). No rules means open around the clock. Overnight hours are two rules
+  (Monday 20:00-24:00 and Tuesday 00:00-06:00), which join into one open period.
+- `PUT .../availability/rules` replaces the whole week; `GET` is public for live listings so
+  drivers can see the hours.
+
+### D35. Booking times and prices (spec 2.3, 8.6; Gate 4)
+- **Times** must carry an offset; they are stored and returned in UTC (`Z`), whatever offset the
+  client sent. The start may be up to 60 seconds in the past (BOOK-R3) and at most 365 days
+  ahead (the spec gives no limit; a year covers monthly bookings and annual planning).
+- **Durations:** at least 1 hour for every type. HOURLY up to 24 hours, billed per started hour.
+  DAILY from 1 hour to 30 days, billed per started 24 hours (a 5-hour daily booking costs one
+  day). MONTHLY 1-12 whole calendar months in India time; a date that does not exist moves to
+  the month's last day (31 January + 1 month = 28 or 29 February). A monthly end that is not a
+  whole number of months gets `INVALID_TIME_RANGE` with `details.one_month_end`.
+- **Snapshot (LIST-R5, BOOK-R7):** `pricing_snapshot` (version 1) keeps the rates, units, unit
+  price, amount, commission (the host's own rate or the default), the cancellation and
+  overstay policies, the penalty host share, entry and exit allowances, hold minutes and when
+  it was priced. Later price or policy changes never touch it.
+- **Refunds (BOOK-R7):** full until exactly `full_refund_hours_before` before the start, the
+  partial share (rounded down to the paisa) until the start, nothing from the start. A
+  host-side cancellation (LIST-R4) refunds in full. An unpaid booking refunds 0.
+- **Other rules:** hosts cannot book their own listings (403; they block the time instead). An
+  admin cancelling someone else's booking must give a reason. Quotes need no sign-in, so the
+  listing page can price before sign-in exists.
+
+### D36. Rate limits (Gate 4)
+| Endpoint | Limit |
+|---|---|
+| `POST /bookings/quote` | 60 per minute per IP |
+| `POST /bookings` | 20 per minute per user |
+| `GET /listings/{id}/availability` | 60 per minute per IP |
+
+### D37. Platform configuration (spec 7, Gate 4)
+`platform_config` holds one JSONB value per key, filled by migration 0005 with the spec 2.3
+defaults. The code has the same defaults and uses them when a key is missing or does not
+validate (logged as `platform_config.invalid`), so a bad row cannot stop bookings and tests
+can empty every table. Booking limits that are not tunable (durations, 365-day advance,
+60-second leeway) are constants in `app/core/platform_config.py`. `/config/public` publishes
+both. Editing values through an admin API comes with the admin work in Gate 8.
+
+### D38. Idempotency (spec 10, 13; Gate 4)
+- `Idempotency-Key` is required on `POST /bookings`: 8-128 characters of `A-Z a-z 0-9 _ . : -`.
+  Keys belong to one user and one operation (`booking.create:{user_id}`).
+- The key row is claimed in the booking's own transaction (`INSERT ... ON CONFLICT DO
+  NOTHING`). A parallel retry with the same key waits for the first and then gets its stored
+  response, so one booking is made (tested with 10 parallel retries).
+- Only a success is stored. A refused or failed attempt stores nothing, so the same key can be
+  retried later (for example after a space frees up). Keys expire after 24 hours.
+- Same key, same body: the stored 201 body with `Idempotent-Replayed: true`. Same key,
+  different body: `422 IDEMPOTENCY_KEY_REUSED`.
+- **No Redis fast path yet** (the spec allows one): the lookup is one primary-key read inside
+  the transaction the booking needs anyway. Expired rows are not purged yet; the clean-up joins
+  the scheduled jobs in Gate 7.
+
+### D39. Holds and expiry (AVAIL-R4, BOOK-F10; Gate 4)
+A new booking is a `PENDING` hold for `reservation_ttl_minutes` (10). A lapsed hold never
+blocks anyone: booking creation marks lapsed holds overlapping its window `EXPIRED` before it
+picks a space (they still count for the exclusion constraint until then), and quotes,
+availability answers and search ignore them. The worker also runs `booking.expire_holds`
+every `HOLD_EXPIRY_INTERVAL_SECONDS` (30 s), 500 at a time with `SKIP LOCKED`, so several
+workers can run. History rows say actor `system`, reason `hold_expired`. No Redis lock
+`booking_lock:{spotId}` (the spec says MAY): the exclusion constraint alone is correct, and the
+100-parallel test shows contention costs little.
+
+### D40. Until payments exist (Gate 4 to Gate 5)
+Bookings stay unpaid `PENDING` holds in Gate 4. The Payment module (Gate 5) will create the
+payment row of spec 10 step 5, move bookings to `CONFIRMED` or `FAILED`, and pay refunds; the
+transition table and its tests are already in place. The cancel response's `refund_paise` and
+the `booking.cancelled` event carry the amount due under the snapshot, and booking responses
+show `refund_if_cancelled_paise` (what cancelling now would return). The 201 response has no
+payment details yet. "Reserve and pay" on the listing page stays disabled until sign-in and
+checkout pages exist (owner's choice "Booking panel, button waits").
+
+### D41. Availability changes (AVAIL-R5, Gate 4)
+Changing hours or adding a block locks the listing `FOR UPDATE` (bookings hold it `FOR
+SHARE`), so a booking in progress is either seen by the conflict check or waits for the change.
+Conflicts are inventory-holding bookings (lapsed holds excluded) that the new hours would not
+cover or the block would overlap; `409 AVAILABILITY_CONFLICT` lists their ids. A listing has at
+most 200 upcoming blocks; a block must end in the future and last at most 366 days. Both
+changes publish `availability.changed`, which refreshes the search cache. Lowering capacity
+below the highest slot still held (a checked-in car counts until it leaves) gets `409
+CAPACITY_CONFLICT` with `details.highest_booked_slot` (LIST-R6).
+
+### D42. Availability answers and the search window (AVAIL-F4, GEO-F10; Gate 4)
+- `GET /listings/{id}/availability?start&end` gives the free spaces, whether the window can be
+  booked and why not (`BLOCKED`, then `OUTSIDE_HOURS`, then `FULL`), and up to 5 free periods
+  in the 14 days from the requested start (or from now, if that is later): inside opening
+  hours, not blocked, with a space free. A period still free where the 14 days end has `end:
+  null`. A window may be at most 400 days.
+- Search takes `start` and `end` together (nearby and bbox): not in the past (60 s leeway), at
+  most 400 days, else `INVALID_TIME_RANGE`. It keeps only listings where a booking for the
+  window would get a space, using the Booking module's own rules (hours, blocks, holding
+  bookings, capacity); a randomised test checks that search and booking agree. It does not
+  apply booking-type duration limits: a 3-day window still lists an hourly-only space. The
+  window is saved in `search_events.filters`.
+
+### D43. Host booking list (BOOK-F8, Gate 4)
+`GET /hosts/me/bookings` (all the host's listings, or one with `listing_id`, filtered by
+`status`) shows times, space, vehicle type, status and amount, but no driver name or contact
+details. The spec does not require them, and hosts do not need them until access control
+(Gate 6).
+
+### D44. Deactivation with `cancel_existing` (LIST-R4, Gate 4)
+`POST /listings/{id}/deactivate` takes an optional body `{"cancel_existing": true}`. The
+Booking module's outbox handler then cancels the listing's `PENDING` and `CONFIRMED` bookings
+with a full refund (actor `host`). Checked-in cars are left alone. It may be sent again on a
+listing that is already off. Without it, existing bookings are honoured.
+
+### D45. Pool deadlock found by the concurrency test (Gate 4)
+FastAPI runs sync dependencies and the endpoint on separate worker-thread hops. The principal
+dependency read the user in the request's session and kept that connection while the request
+waited for a thread to run the endpoint. With 100 parallel bookings, requests holding all 30
+pool connections waited for a thread while the 40 threads waited for a connection, until the
+pool's 30-second timeout failed them. `optional_principal` now ends its read transaction
+straight after loading the user (`app/core/deps.py`). The same test then completes 100
+bookings in about 0.8 seconds. A session still open when an endpoint returns is safe: FastAPI
+closes it outside the thread limit.
 
 ## Frontend (decided with the owner)
 
@@ -406,9 +537,22 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
   keeps its own copy in `index.html`.
 - **What waits:** the start/end filters and the "Reserve and pay" panel come with bookings in
   Gate 4 (the listing page says "Online booking is coming soon"); reviews and ratings come in
-  Gate 8 (cards show a rating only once a listing has reviews).
+  Gate 8 (cards show a rating only once a listing has reviews). *Gate 4: see F3.*
 - **Search page details:** the page URL keeps the place and filters, so a search can be
   reloaded or shared, but a position from "Use my location" is never written to the URL.
   Pins show the bare price for the usual unit (per hour, or the chosen booking type) and name
   the unit otherwise ("Rs 530/day"). "Covered" is not repeated as a feature tag on covered
   and underground spaces.
+
+### F3. Booking panel and search window (owner's choice at Gate 4: "Booking panel, button waits")
+- **Listing page:** a "Book this space" panel under the prices: booking type (only the ones the
+  listing offers), From and Until (or From and a number of months), and vehicle (only the
+  supported ones). It asks `/bookings/quote` as soon as something changes and shows the free
+  spaces, the price breakdown, the cancellation and overstay terms in plain words, and the hold
+  time. When the time is taken it offers up to three free periods to pick from. "Reserve and
+  pay" is shown but disabled, with a note, until sign-in and checkout exist.
+- **Search page:** a "When (India time)" filter with From and Until. Choosing From fills in
+  Until two hours later. The window is kept in the URL and passed to the listing page, and
+  the result count says "free spaces".
+- **Time zone:** times are typed and shown in India time whatever the device's time zone
+  (`js/time.js`); the API receives UTC.

@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     # token, /metrics is not served at all.
     metrics_token: str = ""
     worker_poll_seconds: float = 2.0
+    # How often the worker expires lapsed booking holds (requests ignore them anyway).
+    hold_expiry_interval_seconds: float = Field(30.0, gt=0)
     outbox_max_attempts: int = 10
 
     # Identity (spec 2.3: access token 15 minutes, refresh token 7 days).

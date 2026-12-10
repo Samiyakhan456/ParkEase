@@ -42,15 +42,10 @@ function buildUrl(path, params) {
   return url;
 }
 
-export async function apiGet(path, params = {}, { signal, searchSession = false } = {}) {
-  const headers = { Accept: 'application/json' };
-  if (searchSession) {
-    const id = searchSessionId();
-    if (id) headers['X-Search-Session'] = id;
-  }
+async function send(url, init) {
   let response;
   try {
-    response = await fetch(buildUrl(path, params), { headers, signal, credentials: 'same-origin' });
+    response = await fetch(url, { ...init, credentials: 'same-origin' });
   } catch (error) {
     if (error.name === 'AbortError') throw error;
     throw new ApiError({
@@ -76,4 +71,23 @@ export async function apiGet(path, params = {}, { signal, searchSession = false 
     });
   }
   return body;
+}
+
+export async function apiGet(path, params = {}, { signal, searchSession = false } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (searchSession) {
+    const id = searchSessionId();
+    if (id) headers['X-Search-Session'] = id;
+  }
+  return send(buildUrl(path, params), { headers, signal });
+}
+
+// For public calls such as /bookings/quote; signed-in calls arrive with the account pages.
+export async function apiPost(path, body, { signal } = {}) {
+  return send(buildUrl(path, {}), {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
 }

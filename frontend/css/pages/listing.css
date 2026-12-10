@@ -192,11 +192,125 @@
 }
 
 .booking-panel__note {
-  margin-top: var(--space-4);
+  margin-top: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-card);
   background: rgb(var(--color-accent-rgb) / 0.08);
   font-size: var(--text-sm);
+}
+
+/* ---------- Booking form and live quote ---------- */
+.booking-form {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+/* One field per row: a date and time needs the panel's full width to show in full. */
+.booking-form__times {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.booking-form__hint {
+  margin-top: calc(-1 * var(--space-2));
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.booking-form .field__message:empty {
+  display: none;
+}
+
+.quote {
+  display: grid;
+  gap: var(--space-3);
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.quote[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.quote__status {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.quote__status[data-tone="ok"] {
+  color: var(--color-accent-strong);
+}
+
+.quote__status[data-tone="no"] {
+  color: var(--color-danger);
+}
+
+.quote__lines {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.quote__line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.quote__line dt {
+  color: var(--color-text-muted);
+}
+
+.quote__line--total {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.quote__line--total dt {
+  color: var(--color-text);
+}
+
+.quote__windows-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.quote__window {
+  min-height: 36px;
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.terms {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.terms__title {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.terms__title:first-child {
+  margin-top: 0;
+}
+
+.terms p {
+  color: var(--color-text-muted);
+}
+
+.terms__hold {
+  margin-top: var(--space-2);
+}
+
+.booking-form__submit {
+  width: 100%;
+  margin-top: var(--space-2);
 }
 
 /* ---------- Loading and problems ---------- */

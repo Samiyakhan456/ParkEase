@@ -8,6 +8,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.core.outbox import Event, HandlerRegistry
+from app.modules.availability import service as availability_service
 from app.modules.geo import service
 from app.modules.geo.cache import GeoCache
 from app.modules.listing import service as listing_service
@@ -18,6 +19,7 @@ LISTING_TOPICS = (
     listing_service.LISTING_ACTIVATED,
     listing_service.LISTING_DEACTIVATED,
     listing_service.LISTING_MODERATED,
+    availability_service.AVAILABILITY_CHANGED,  # spec 13: availability changes bump too
 )
 
 

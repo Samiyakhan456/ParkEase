@@ -94,7 +94,14 @@ def optional_principal(
         return None
     user_id = read_access_token(credentials.credentials, settings.jwt_secret)
     loader = cast(PrincipalLoader, request.app.state.principal_loader)
-    return loader(session, user_id)
+    try:
+        return loader(session, user_id)
+    finally:
+        # End this read now. Dependencies and the endpoint run on separate worker threads; a
+        # request that kept the connection while waiting for its endpoint's thread could
+        # deadlock under load: every thread waiting for a connection that a request waiting
+        # for a thread holds (found by the 100-parallel booking test, spec 10).
+        session.rollback()
 
 
 OptionalPrincipalDep = Annotated[Principal | None, Depends(optional_principal)]

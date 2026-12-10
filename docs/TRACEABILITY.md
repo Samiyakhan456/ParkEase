@@ -40,11 +40,41 @@ under `tests/`; `::name` is a test function.
 | LIST-F9 | Enable or disable a listing | `listing/service.py` `activate`, `deactivate` | `::test_list_f9_activate_and_deactivate_are_idempotent_and_audited`, `::test_list_f9_refused_listings_cannot_be_switched_on` |
 | LIST-R1 | Valid coordinates (`INVALID_LOCATION`) | `listing/service.py` `_check_location` | `::test_list_r1_location_must_be_on_earth`, `::test_list_r1_boundary_coordinates_are_valid` |
 | LIST-R2 | Only verified hosts publish; admin moderation; live = active + approved + host in good standing | `listing/service.py` `activate`, `moderate`, `_is_live` | `::test_list_r2_only_active_approved_listings_of_good_hosts_are_public`, `::test_list_r2_every_moderation_transition` (all 12 pairs) |
-| LIST-R3 | Inactive listings take no new bookings | `listing/service.py` `deactivate`, `_is_live` (bookings check it from Gate 4) | `::test_list_r2_only_active_approved_listings_of_good_hosts_are_public` |
-| LIST-R4 | Existing bookings honoured; `cancel_existing` option | Not implemented: needs bookings (Gate 4, D24) | - |
-| LIST-R5 | Price changes never alter confirmed bookings | Not implemented: price snapshots arrive with bookings (Gate 4, D24) | - |
-| LIST-R6 | Capacity not below booked slots (`CAPACITY_CONFLICT`) | Not implemented: needs bookings (Gate 4, D24) | - |
+| LIST-R3 | Inactive listings take no new bookings | `listing/service.py` `deactivate`, `_is_live`, `lock_for_booking`, `bookable_spot` | `::test_list_r2_only_active_approved_listings_of_good_hosts_are_public`, `integration/test_bookings.py::test_listings_that_are_not_live_cannot_be_quoted_or_booked_LIST_R3`, `test_booking_rules.py::test_deactivation_honours_existing_bookings_by_default_LIST_R4` |
+| LIST-R4 | Existing bookings honoured; `cancel_existing` option | `listing/service.py` `deactivate`, `booking/handlers.py`, `booking/service.py` `cancel_for_listing` (D44) | `integration/test_booking_rules.py::test_deactivation_honours_existing_bookings_by_default_LIST_R4`, `::test_cancel_existing_cancels_unstarted_bookings_with_a_full_refund_LIST_R4`, `test_worker.py::test_listing_deactivation_reaches_the_booking_module_LIST_R4` |
+| LIST-R5 | Price changes never alter confirmed bookings | `booking/service.py` `_snapshot` (`pricing_snapshot`, D35) | `test_booking_rules.py::test_price_changes_leave_existing_bookings_unchanged_LIST_R5` |
+| LIST-R6 | Capacity not below booked slots (`CAPACITY_CONFLICT`) | `listing/service.py` `update_listing`, `booking/service.py` `highest_booked_slot` (D33, D41) | `test_booking_rules.py::test_capacity_cannot_drop_below_a_booked_slot_LIST_R6`, `::test_capacity_check_counts_parked_cars_but_not_ended_or_lapsed_bookings_LIST_R6` |
 | LIST-R7 | Create/update/activate/deactivate/moderate audited | `listing/service.py` `_record` | `::test_list_f1_new_listing_is_audited_and_announced`, `::test_list_f9_activate_and_deactivate_are_idempotent_and_audited`, `::test_list_r2_every_moderation_transition` |
+| AVAIL-F1 | Host-configurable availability | `app/modules/availability/` (service, router) | `integration/test_availability.py` (whole file) |
+| AVAIL-F2 | Weekly opening hours | `availability/service.py` `WeeklyHours`, `put_rules`, `get_rules` (D34) | `test_availability.py::test_hours_default_to_open_around_the_clock_and_can_be_replaced_AVAIL_F2`, `::test_bad_rules_are_refused`, `unit/test_availability_hours.py` |
+| AVAIL-F3 | Blocked dates and periods | `availability/service.py` `add_block`, `list_blocks`, `delete_block` | `test_availability.py::test_blocks_close_a_period_until_removed_AVAIL_F3`, `::test_block_times_are_checked` |
+| AVAIL-F4 | Real-time availability checks | `booking/service.py` `availability`, `_next_free_windows`, `quote` (D42) | `test_availability.py::test_availability_counts_free_spaces_AVAIL_F4`, `::test_next_free_windows_skip_full_closed_and_blocked_periods_AVAIL_F4`, `::test_availability_reports_closed_windows`, `::test_availability_checks_its_window_and_listing` |
+| AVAIL-F5 | Capacity as numbered slots (7.4) | `booking/service.py` `_reserve`, `_busy_slots` | `test_bookings.py::test_booking_reserves_a_slot_and_holds_it_for_ten_minutes_BOOK_F1_F4`, `test_booking_concurrency.py::test_parallel_bookings_fill_exactly_the_capacity_AVAIL_R3_BOOK_R5` |
+| AVAIL-F6 | Temporary hold with `reserved_until` | `booking/service.py` `_reserve` (D39) | `test_bookings.py::test_booking_reserves_a_slot_and_holds_it_for_ten_minutes_BOOK_F1_F4` |
+| AVAIL-R1 | No double booking (exclusion constraint) | `booking/models.py` `bookings_no_overlap`, migration `0005` | `test_bookings.py::test_full_listing_answers_no_availability_and_records_the_conflict_AVAIL_R1`, `test_booking_state_machine.py::test_a_released_booking_frees_its_slot_at_once` |
+| AVAIL-R2 | Availability checked inside the booking transaction | `booking/service.py` `_reserve` (`closed_reason`, busy slots) | `test_availability.py::test_bookings_must_fit_the_opening_hours_AVAIL_R2` |
+| AVAIL-R3 | Concurrent requests handled safely (section 10) | `booking/service.py` `_reserve` (FOR SHARE, savepoint per slot, 23P01) | `integration/test_booking_concurrency.py` (all four tests) |
+| AVAIL-R4 | Expired holds release inventory | `booking/service.py` `expire_holds`, `_expire_lapsed_holds`, `_holds_inventory`; `app/worker.py` `build_jobs` (D39) | `test_bookings.py::test_a_lapsed_hold_never_blocks_a_new_booking_AVAIL_R4`, `test_availability.py::test_lapsed_holds_do_not_stop_an_hours_change_AVAIL_R4`, `test_booking_concurrency.py::test_bookings_racing_the_expiry_job_never_double_book_AVAIL_R4`, `test_worker.py::test_the_running_worker_expires_lapsed_holds_AVAIL_R4` |
+| AVAIL-R5 | Availability changes respect existing bookings (`AVAILABILITY_CONFLICT`) | `availability/service.py` `put_rules`, `add_block`; `booking/service.py` `holding_windows` (D41) | `test_availability.py::test_hours_cannot_shut_out_existing_bookings_AVAIL_R5`, `::test_blocks_cannot_cover_existing_bookings_AVAIL_R5` |
+| BOOK-F1 | Create booking | `booking/service.py` `create_booking`, `router.py` `POST /bookings` | `test_bookings.py::test_booking_reserves_a_slot_and_holds_it_for_ten_minutes_BOOK_F1_F4` |
+| BOOK-F2 | Select start and end time | `booking/pricing.py` `check_window`; listing page panel (F3) | `unit/test_pricing.py::test_valid_windows_pass_BOOK_R2`, `::test_invalid_windows_are_refused_BOOK_R3`; panel checked in the browser |
+| BOOK-F3 | Estimated price (quote and inside creation) | `booking/pricing.py` `price`, `service.py` `quote`, `POST /bookings/quote` | `test_bookings.py::test_quote_prices_the_window_and_shows_the_terms_BOOK_F3`, `::test_quote_equals_the_booked_amount_BOOK_F3`, `unit/test_pricing.py` |
+| BOOK-F4 | Reserve inventory | `booking/service.py` `_reserve` | `test_bookings.py::test_booking_reserves_a_slot_and_holds_it_for_ten_minutes_BOOK_F1_F4` |
+| BOOK-F5 | Confirm after successful payment | Transition `PENDING -> CONFIRMED` in `booking/service.py` `transition`; the payment that triggers it comes in Gate 5 (D40) | `test_booking_state_machine.py::test_every_status_pair_BOOK_R8[PENDING->CONFIRMED]` |
+| BOOK-F6 | Cancel booking | `booking/service.py` `cancel_booking`, `refund_for` | `test_bookings.py::test_driver_cancels_an_unpaid_booking_and_frees_the_slot_BOOK_F6`, `test_booking_concurrency.py::test_bookings_racing_a_cancellation_never_double_book_BOOK_F6` |
+| BOOK-F7 | Booking details | `booking/service.py` `get_booking`, `GET /bookings/{id}` | `test_bookings.py::test_drivers_see_only_their_own_bookings` |
+| BOOK-F8 | Booking history (driver; host view D43) | `booking/service.py` `list_my_bookings`, `list_host_bookings` | `test_bookings.py::test_drivers_see_only_their_own_bookings`, `::test_hosts_see_the_bookings_of_their_listings_without_driver_details` |
+| BOOK-F9 | Booking status | `status` in every booking response; `GET /bookings?status=` | `test_bookings.py::test_drivers_see_only_their_own_bookings` |
+| BOOK-F10 | Booking expiration | `booking/service.py` `expire_holds`, `app/core/jobs.py`, `app/worker.py` (D39) | `test_bookings.py::test_the_worker_expires_lapsed_holds_BOOK_F10`, `test_worker.py::test_the_worker_schedules_reservation_expiry_BOOK_F10`, `::test_periodic_jobs_run_on_their_interval_and_survive_errors` |
+| BOOK-R1 | Only the Booking module changes booking state | `app/modules/booking/`; import contracts (6.2) | `architecture/test_boundaries.py::test_only_the_booking_module_changes_bookings_BOOK_R1` |
+| BOOK-R2 | Valid start and end | `booking/pricing.py` `check_window`, schemas (`UtcDatetime`) | `test_bookings.py::test_quote_and_booking_validate_the_request_BOOK_R2`, `unit/test_pricing.py::test_valid_windows_pass_BOOK_R2` |
+| BOOK-R3 | End after start (also a CHECK), not in the past, duration limits | `booking/pricing.py`, `booking/models.py` `time_range` (D35) | `unit/test_pricing.py::test_invalid_windows_are_refused_BOOK_R3`, `::test_too_long_for_the_booking_type`, `::test_monthly_needs_whole_calendar_months` |
+| BOOK-R4 | Confirmation needs payment authorisation or capture | Not implemented: payments arrive in Gate 5 (D40) | - |
+| BOOK-R5 | Inventory reserved atomically | `booking/service.py` `create_booking` (one transaction, section 10) | `test_booking_concurrency.py::test_parallel_bookings_fill_exactly_the_capacity_AVAIL_R3_BOOK_R5` |
+| BOOK-R6 | Failed payments never create confirmed bookings | Not implemented: payments arrive in Gate 5 (D40); `PENDING -> FAILED` exists | - |
+| BOOK-R7 | Refunds follow the snapshotted cancellation policy | `booking/service.py` `refund_for`, `_snapshot` (D35) | `test_booking_rules.py::test_cancellation_refunds_at_each_policy_boundary_BOOK_R7`, `::test_policy_changes_do_not_touch_existing_bookings_BOOK_R7` |
+| BOOK-R8 | Transitions validated against one table (`INVALID_TRANSITION`) | `booking/service.py` `TRANSITIONS`, `transition` | `integration/test_booking_state_machine.py::test_the_code_table_is_the_spec_table_BOOK_R8`, `::test_every_status_pair_BOOK_R8` (all 49 pairs) |
+| BOOK-R9 | Every transition recorded (history; audit for people acting) | `booking/service.py` `transition`; migration `0005` append-only trigger | `test_booking_rules.py::test_status_history_is_append_only_BOOK_R9`, `test_bookings.py::test_admins_cancel_any_booking_with_a_reason_BOOK_R9` |
 | ADMIN-F2 | Host verification queue and actions | `host/router.py` `/admin/hosts...` | `integration/test_host_onboarding.py``::test_admin_queue_filters_by_status_pages_and_shows_contact`, `::test_admin_host_endpoints_are_admin_only` |
 | ADMIN-F3 | Listing moderation queue and actions | `listing/router.py` `/admin/listings...` | `integration/test_listings.py``::test_moderation_queue_lists_by_status_and_is_admin_only` |
 | GEO-F1 | Current-location discovery | `frontend/js/pages/search.js` (Use my location → `/search/nearby`) | Checked in the browser (F2); the endpoint: `integration/test_geo_search.py::test_geo_f3_radius_includes_exactly_the_listings_within_it` |
@@ -56,7 +86,7 @@ under `tests/`; `::name` is a test function.
 | GEO-F7 | Parking type filter | `_filter_conditions` | `::test_geo_f7_f9_type_vehicle_and_feature_filters` |
 | GEO-F8 | Feature filter (all requested present) | `_filter_conditions` | `::test_geo_f7_f9_type_vehicle_and_feature_filters` |
 | GEO-F9 | Vehicle compatibility filter | `_filter_conditions` | `::test_geo_f7_f9_type_vehicle_and_feature_filters` |
-| GEO-F10 | Availability filter (`start`, `end`) | Not implemented: needs availability and bookings (Gate 4); the parameters are refused until then (D25) | `::test_nearby_rejects_bad_parameters` |
+| GEO-F10 | Availability filter (`start`, `end`) | `geo/service.py` `_window`, `_available_among`; `listing/service.py` `live_spot_capacities`; `booking/service.py` `available_spot_ids` (D42) | `integration/test_geo_availability.py` (`::test_a_window_hides_full_closed_and_blocked_listings_GEO_F10`, `::test_the_window_keeps_the_other_filters_and_is_logged_GEO_F10`, `::test_bad_windows_are_refused_GEO_F10`, `::test_search_and_booking_agree_on_random_data_GEO_F10`) |
 | GEO-F11 | Distance ranking (`ST_Distance`, metres) | `find_live_spots` | `::test_geo_f11_results_are_nearest_first`, `::test_geo_distances_match_known_landmarks` |
 | GEO-F12 | Price ranking | `find_live_spots` (D25) | `::test_geo_f12_price_sort_is_cheapest_first_then_nearest` |
 | GEO (search requirements) | Only live listings; pagination; current prices | `listing/service.py` `_live_conditions`, `host/service.py` `host_ids_hiding_listings` | `::test_geo_search_shows_listings_only_of_hosts_in_good_standing_LIST_R2`, `::test_geo_search_excludes_listings_that_are_off_or_not_approved_LIST_R2`, `::test_hidden_hosts_are_exactly_those_whose_listings_may_not_stay_live`, `::test_pagination_walks_every_result_once`, `::test_results_carry_what_a_card_shows_and_nothing_private` |
@@ -65,12 +95,16 @@ under `tests/`; `::name` is a test function.
 
 Not implemented yet, by design: the risk flag raised on refresh-token reuse (the event is
 published; the Risk module consumes it in Gate 8), email verification (no endpoint in the
-spec), `platform_config` (later gate), LIST-R4 to R6 and GEO-F10, which need bookings
-(Gate 4), and cache invalidation by bookings (GEO-R1's free-slot part, Gate 4).
+spec), and BOOK-R4, BOOK-R6 and the payment parts of BOOK-F5/F6, which need payments
+(Gate 5). Search results with a time window are never cached as such: the cache holds
+candidates only, and free spaces are always read from the database (D26, D42).
 Gate 2's exit criterion, host to verified to active listing end to end, is
 `integration/test_gate2_end_to_end.py::test_g2_host_verified_active_listing_flow`.
 Gate 3's exit criterion: the geo tests above pass, and search p95 is measured with
 `scripts/bench_search.py` (results in the README, D32).
+Gate 4's exit criteria: the 100-parallel concurrency test
+(`integration/test_booking_concurrency.py`, results in the README) and the state-machine
+tests (`integration/test_booking_state_machine.py`) pass.
 
 ## Cross-cutting items
 
@@ -101,7 +135,16 @@ Gate 3's exit criterion: the geo tests above pass, and search p95 is measured wi
 | 16.3 Object-level authorisation (hosts see only their own listings) | `listing/service.py` `_own_listing`, `host/service.py` `_own_host` | `test_listings.py::test_hosts_only_touch_their_own_listings`, `test_host_onboarding.py::test_host_r2_documents_are_private_random_named_and_owner_or_admin_only` |
 | Appendix B: PostGIS + btree_gist enabled by the first migration | `alembic/versions/0001_baseline.py` | `integration/test_migrations.py` |
 | 13 Redis geo cache degrades to the database | `geo/cache.py` | `test_geo_cache.py::test_search_works_without_redis`, `::test_failing_redis_is_retried_later_not_on_every_search`, `::test_every_redis_failure_is_a_bypass_never_an_error` |
-| 14.3 `GET /config/public` | `app/core/public_config.py` (D30) | `integration/test_public_config.py` |
+| 14.3 `GET /config/public` (with booking limits and terms from Gate 4) | `app/core/public_config.py` (D30, D37) | `integration/test_public_config.py` |
+| 7 `platform_config` with code defaults | `app/core/platform_config.py`, migration `0005` (D37) | `test_public_config.py::test_public_booking_terms_follow_platform_config`, `test_booking_rules.py::test_policy_changes_do_not_touch_existing_bookings_BOOK_R7` |
+| 10 Booking algorithm and the 100-parallel test (18 item 1) | `booking/service.py` `create_booking`, `_reserve` | `integration/test_booking_concurrency.py` |
+| 10 `BOOKING_CONFLICT` analytics row | `app/core/analytics.py`, `booking/service.py` `create_booking` | `test_bookings.py::test_full_listing_answers_no_availability_and_records_the_conflict_AVAIL_R1` |
+| 13 / 18 item 11 Idempotency keys | `app/core/idempotency.py`, `booking/service.py` `create_booking` (D38) | `test_bookings.py` (idempotency section), `test_booking_concurrency.py::test_parallel_retries_with_one_key_make_one_booking` |
+| 13 / 18 item 10 Booking without Redis | booking path uses no Redis except the rate limiter's fallback | `test_booking_rules.py::test_booking_works_without_redis` |
+| 6.4 Periodic jobs in the worker | `app/core/jobs.py`, `app/worker.py` `build_jobs` | `test_worker.py::test_periodic_jobs_run_on_their_interval_and_survive_errors`, `::test_the_running_worker_expires_lapsed_holds_AVAIL_R4` |
+| 16.3 Rate limits on quotes, bookings and availability | `booking/router.py`, `availability/router.py` (D36) | `test_bookings.py::test_bookings_and_quotes_are_rate_limited`; the limiter itself: `integration/test_rate_limit.py` |
+| 16.3 Object-level authorisation for bookings and availability | `booking/service.py` `_visible_booking`, `listing/service.py` `lock_own_listing` | `test_bookings.py::test_drivers_see_only_their_own_bookings`, `test_availability.py::test_only_the_owner_manages_availability` |
+| 15.4 Listing booking panel and search time window | `frontend/js/booking-panel.js`, `js/time.js`, `js/pages/search.js` (F3) | Checked in the browser at 1280 px and 360 px; `unit/test_frontend_files.py` |
 | 15.1 Address search through Nominatim, rate-capped, behind an interface | `geo/geocoding.py`, `geo/service.py` `find_places` (D29) | `integration/test_place_search.py` |
 | 15.1 Vendored map libraries, no CDN | `frontend/vendor/` (F2) | `unit/test_frontend_files.py::test_vendored_files_match_their_recorded_hashes`, `test_frontend_and_headers.py::test_app_pages_and_map_library_are_served` |
 | 15.1 CSP-safe pages, one entry module per page, no HTML from strings | `frontend/*.html`, `frontend/js/` | `unit/test_frontend_files.py::test_pages_work_under_the_content_security_policy`, `::test_scripts_never_build_html_from_strings_except_the_fixed_layout` |

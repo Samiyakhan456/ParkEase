@@ -2,8 +2,20 @@
 advance it. Always timezone-aware UTC."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
+
+from pydantic import AfterValidator, AwareDatetime
 
 _frozen_at: datetime | None = None
+
+
+def to_utc(value: datetime) -> datetime:
+    return value.astimezone(UTC)
+
+
+# A request time: must carry an offset, and is converted to UTC so responses and stored
+# values are always UTC whatever offset the client wrote (display converts to India time).
+UtcDatetime = Annotated[AwareDatetime, AfterValidator(to_utc)]
 
 
 def now() -> datetime:

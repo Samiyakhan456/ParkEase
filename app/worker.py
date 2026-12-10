@@ -2,7 +2,8 @@
 
 Runs the outbox dispatcher (spec 6.4): claims due events with SKIP LOCKED, so several workers
 can run side by side, and on SIGTERM/SIGINT finishes the event in flight before exiting
-(spec 16.2). Reservation expiry and scheduled jobs join this loop in later gates.
+(spec 16.2). Periodic jobs run between batches: reservation expiry (AVAIL-R4) from Gate 4,
+the scheduled jobs of Gate 7 later.
 """
 
 import signal
@@ -11,9 +12,12 @@ from types import FrameType
 
 from app.core.config import Settings, get_settings
 from app.core.db import make_engine, make_session_factory
+from app.core.jobs import PeriodicJob
 from app.core.logging import configure_logging, get_logger
 from app.core.outbox import HandlerRegistry, OutboxDispatcher
 from app.core.redis import make_redis
+from app.modules.booking import handlers as booking_handlers
+from app.modules.booking import service as booking_service
 from app.modules.geo import handlers as geo_handlers
 from app.modules.geo.cache import GeoCache
 from app.modules.listing import handlers as listing_handlers
@@ -27,16 +31,29 @@ def build_registry(geo_cache: GeoCache | None = None) -> HandlerRegistry:
     search-cache handlers do nothing."""
     registry = HandlerRegistry()
     listing_handlers.register(registry)
+    booking_handlers.register(registry)
     geo_handlers.register(registry, geo_cache or GeoCache(None, nearby_ttl_seconds=60))
     return registry
+
+
+def build_jobs(settings: Settings) -> list[PeriodicJob]:
+    return [
+        PeriodicJob(
+            "booking.expire_holds",
+            settings.hold_expiry_interval_seconds,
+            booking_service.expire_holds,
+        ),
+    ]
 
 
 def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | None = None) -> None:
     engine = make_engine(settings.database_url)
     redis_client = make_redis(settings.redis_url)
     geo_cache = GeoCache(redis_client, nearby_ttl_seconds=settings.nearby_cache_ttl_seconds)
+    session_factory = make_session_factory(engine)
+    jobs = build_jobs(settings)
     dispatcher = OutboxDispatcher(
-        make_session_factory(engine),
+        session_factory,
         registry or build_registry(geo_cache),
         max_attempts=settings.outbox_max_attempts,
     )
@@ -48,6 +65,8 @@ def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | N
             except Exception:  # the database may be briefly unavailable; keep the worker alive
                 log.exception("worker.batch_failed")
                 processed = 0
+            for job in jobs:
+                processed += job.run_if_due(session_factory)
             if processed == 0:
                 stop.wait(settings.worker_poll_seconds)
     finally:

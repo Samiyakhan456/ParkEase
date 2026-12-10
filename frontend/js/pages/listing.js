@@ -1,7 +1,9 @@
 // listing.html?id=: one live listing (spec 15.4). Photos (or the line art of its kind of
-// space), details, features, prices and a small map. Booking arrives with Gate 4.
+// space), details, features, prices, a small map and the booking panel (js/booking-panel.js).
+// A search with a time window passes start, end, booking_type and vehicle_type along.
 import { apiGet } from '../api.js';
 import { spaceArt } from '../art.js';
+import { initBookingPanel } from '../booking-panel.js';
 import {
   FEATURE_LABELS, TYPE_LABELS, VEHICLE_LABELS, formatPaise, offeredRates, plural,
 } from '../format.js';
@@ -117,6 +119,7 @@ function render(listing) {
 
   renderGallery(listing);
   renderRates(listing);
+  initBookingPanel(listing);
   $('[data-content]').hidden = false;
   renderMap(listing); // after the section is shown, so Leaflet can measure it
 }

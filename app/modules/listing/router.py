@@ -19,9 +19,11 @@ from app.core.deps import (
 )
 from app.core.rate_limit import Rule
 from app.core.uploads import PHOTO_MAX_BYTES, clean_photo, read_limited
+from app.modules.booking import service as booking_service
 from app.modules.listing import service
 from app.modules.listing.schemas import (
     CreateListingRequest,
+    DeactivateListingRequest,
     ListingImageResponse,
     ListingPage,
     ListingResponse,
@@ -65,7 +67,14 @@ def update_listing(
     session: SessionDep,
     meta: MetaDep,
 ) -> ListingResponse:
-    return service.update_listing(session, principal, listing_id, data, meta)
+    return service.update_listing(
+        session,
+        principal,
+        listing_id,
+        data,
+        meta,
+        highest_booked_slot=booking_service.highest_booked_slot,  # LIST-R6 (DECISIONS D33)
+    )
 
 
 @router.post(
@@ -120,12 +129,18 @@ def activate(
 @router.post(
     "/listings/{listing_id}/deactivate",
     response_model=ListingResponse,
-    summary="Switch a listing off; existing bookings are honoured (LIST-F9, LIST-R3/R4)",
+    summary="Switch a listing off; bookings are honoured unless cancel_existing (LIST-F9, "
+    "LIST-R3/R4)",
 )
 def deactivate(
-    listing_id: uuid.UUID, principal: ListingsDep, session: SessionDep, meta: MetaDep
+    listing_id: uuid.UUID,
+    principal: ListingsDep,
+    session: SessionDep,
+    meta: MetaDep,
+    data: DeactivateListingRequest | None = None,
 ) -> ListingResponse:
-    return service.deactivate(session, principal, listing_id, meta)
+    cancel_existing = data is not None and data.cancel_existing
+    return service.deactivate(session, principal, listing_id, meta, cancel_existing=cancel_existing)
 
 
 @router.get(

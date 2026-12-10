@@ -143,6 +143,14 @@ class ModerateListingRequest(_WriteModel):
         return self
 
 
+class DeactivateListingRequest(_WriteModel):
+    cancel_existing: bool = Field(
+        default=False,
+        description="Also cancel the listing's bookings that have not checked in, with a full "
+        "refund (LIST-R4). By default they are honoured.",
+    )
+
+
 class ListingImageResponse(BaseModel):
     id: uuid.UUID
     url: str = Field(examples=["/media/listings/3f9c0d1e2a4b5c6d7e8f901a2b3c4d5e.jpg"])

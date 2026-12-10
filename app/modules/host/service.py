@@ -74,6 +74,7 @@ class HostStanding:
     user_id: uuid.UUID
     verification_status: str
     previously_verified: bool
+    commission_bps: int | None = None  # None: the platform default (spec 2.3)
 
     @property
     def can_publish(self) -> bool:
@@ -630,6 +631,7 @@ def _standing(host: Host) -> HostStanding:
         user_id=host.user_id,
         verification_status=host.verification_status,
         previously_verified=host.verified_at is not None,
+        commission_bps=host.commission_bps,
     )
 
 

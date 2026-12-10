@@ -1,0 +1,149 @@
+"""Booking request and response models (spec 8.6). Instants are ISO-8601 with an offset;
+money is integer paise."""
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.clock import UtcDatetime
+from app.modules.availability.schemas import ClosedReason
+from app.modules.listing.schemas import BookingType, VehicleType
+
+BookingStatus = Literal[
+    "PENDING", "CONFIRMED", "CHECKED_IN", "COMPLETED", "CANCELLED", "EXPIRED", "FAILED"
+]
+Unit = Literal["hour", "day", "month"]
+
+
+class _WriteModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class QuoteRequest(_WriteModel):
+    listing_id: uuid.UUID
+    booking_type: BookingType
+    start_time: UtcDatetime
+    end_time: UtcDatetime = Field(
+        description="For MONTHLY: the same local date and time 1-12 months after the start"
+    )
+    vehicle_type: VehicleType | None = Field(
+        default=None, description="Checked against the listing when given"
+    )
+
+
+class CreateBookingRequest(QuoteRequest):
+    vehicle_type: VehicleType
+
+
+class PriceBreakdown(BaseModel):
+    units: int = Field(description="Started hours, started 24-hour days, or calendar months")
+    unit: Unit
+    unit_price_paise: int
+    amount_paise: int
+    currency: str
+
+
+class CancellationTerms(BaseModel):
+    """Spec 2.3, snapshotted into each booking (BOOK-R7). Applies once the booking is paid."""
+
+    full_refund_until: datetime = Field(description="Cancel by then for a full refund")
+    partial_refund_bps: int = Field(description="Share refunded until the start (5000 = 50%)")
+    no_refund_from: datetime = Field(description="The start: no refund from then on")
+
+
+class OverstayTerms(BaseModel):
+    grace_minutes: int
+    block_minutes: int
+    fee_per_block_paise: int
+
+
+class QuoteResponse(BaseModel):
+    """BOOK-F3: the price, whether the window is free, and the terms that would apply."""
+
+    listing_id: uuid.UUID
+    booking_type: BookingType
+    start_time: datetime
+    end_time: datetime
+    price: PriceBreakdown
+    available: bool
+    free_slots: int
+    reason: ClosedReason | None = Field(description="Why the window cannot be booked")
+    cancellation: CancellationTerms
+    overstay: OverstayTerms
+    hold_minutes: int = Field(description="How long a new booking holds its space unpaid")
+
+
+class BookingListing(BaseModel):
+    id: uuid.UUID
+    title: str
+    formatted_address: str | None
+    latitude: float
+    longitude: float
+    photo_url: str | None
+
+
+class BookingResponse(BaseModel):
+    id: uuid.UUID
+    listing: BookingListing
+    slot_index: int = Field(description="Which of the listing's spaces (1..capacity)")
+    booking_type: BookingType
+    start_time: datetime
+    end_time: datetime
+    vehicle_type: VehicleType
+    status: BookingStatus
+    price: PriceBreakdown
+    reserved_until: datetime | None = Field(
+        description="While PENDING: the hold ends then unless the booking is paid"
+    )
+    cancellation: CancellationTerms
+    overstay: OverstayTerms
+    refund_if_cancelled_paise: int | None = Field(
+        description="What cancelling now would refund; null when it cannot be cancelled"
+    )
+    cancel_reason: str | None
+    cancelled_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class BookingPage(BaseModel):
+    items: list[BookingResponse]
+    limit: int
+    offset: int
+    total: int
+
+
+class CancelBookingRequest(_WriteModel):
+    reason: str | None = Field(
+        default=None, max_length=300, description="Required when an admin cancels"
+    )
+
+
+class CancelledBooking(BookingResponse):
+    refund_paise: int = Field(description="Refunded once payments exist (Gate 5)")
+
+
+class HostBookingResponse(BaseModel):
+    """A booking of one of the host's listings: no driver contact details."""
+
+    id: uuid.UUID
+    listing_id: uuid.UUID
+    listing_title: str
+    slot_index: int
+    booking_type: BookingType
+    start_time: datetime
+    end_time: datetime
+    vehicle_type: VehicleType
+    status: BookingStatus
+    amount_paise: int
+    currency: str
+    created_at: datetime
+
+
+class HostBookingPage(BaseModel):
+    items: list[HostBookingResponse]
+    limit: int
+    offset: int
+    total: int
