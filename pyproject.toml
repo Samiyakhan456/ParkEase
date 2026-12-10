@@ -16,7 +16,7 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests: assert is the point; subprocess calls run our own tools; tokens are test values.
-"tests/**" = ["S101", "S106", "S603", "S607"]
+"tests/**" = ["S101", "S105", "S106", "S603", "S607"]
 "alembic/versions/**" = ["E501"]
 
 [tool.mypy]
@@ -59,3 +59,12 @@ name = "Domain modules reach each other only through service.py or schemas.py (6
 type = "module_boundaries"
 modules_package = "app.modules"
 public_submodules = ["service", "schemas"]
+
+[[tool.importlinter.contracts]]
+name = "Services and models contain no HTTP concepts (6.2 rule 3)"
+type = "forbidden"
+source_modules = ["app.modules.*.service", "app.modules.*.models"]
+forbidden_modules = ["fastapi", "starlette"]
+# Shared core modules (errors, ...) may use FastAPI internally; the rule is about what a
+# service itself imports.
+allow_indirect_imports = true

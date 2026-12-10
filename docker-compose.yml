@@ -47,6 +47,7 @@ services:
       DATABASE_URL: postgresql+psycopg://parkease:parkease@db:5432/parkease
       REDIS_URL: redis://redis:6379/0
       SMTP_HOST: mailpit
+      PUBLIC_BASE_URL: http://localhost:${API_PORT:-8000}
     command: >
       sh -c "alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app"

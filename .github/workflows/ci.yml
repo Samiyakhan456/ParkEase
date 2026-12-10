@@ -27,10 +27,15 @@ jobs:
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s --health-timeout 3s --health-retries 20
+      mailpit:
+        image: axllent/mailpit:v1.34.1
+        ports: ["1025:1025", "8025:8025"]
     env:
       DATABASE_URL: postgresql+psycopg://parkease:parkease@localhost:5432/parkease
       TEST_DATABASE_URL: postgresql+psycopg://parkease:parkease@localhost:5432/parkease_test
       TEST_REDIS_URL: redis://localhost:6379/15
+      TEST_SMTP_HOST: localhost
+      TEST_MAILPIT_API: http://localhost:8025
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

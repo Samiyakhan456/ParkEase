@@ -28,11 +28,14 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 | Module boundaries | `make imports` |
 | All CI checks | `make check` |
 | Apply migrations | `make migrate` (the api container also migrates on start) |
-| New migration | `make makemigrations name="add users"` |
+| New migration | `make makemigrations name="add users"` (review it; add triggers by hand) |
+| First admin | `make create-admin email=ops@example.com` (asks for the password) |
 | Worker in the foreground | `make worker` |
 
-Tests need `make services` running. They use the database `parkease_test` (created and
-migrated automatically) and Redis db 15. Docker runs in Colima: `colima start` if it is down.
+Tests need `make services` running (db, redis, mailpit). They use the database
+`parkease_test` (created and migrated automatically, emptied before each test that uses it) and
+Redis db 15. Docker runs in Colima: `colima start` if it is down. Port 8000 may be taken by
+another project on this Mac: use `API_PORT=8001 make up`.
 
 ## Module boundary rules (spec 6.2, enforced by `lint-imports`)
 1. Each table is owned by exactly one module. Only Booking changes booking lifecycle state;
@@ -51,14 +54,26 @@ migrated automatically) and Redis db 15. Docker runs in Colima: `colima start` i
   error bodies. Codes are listed in spec 14.2.
 - Logs: `app.core.logging.get_logger(__name__)`, structured key-value events. Never log tokens,
   OTPs, passwords, QR secrets, bank references or identity documents.
+- Time: read it through `app.core.clock.now()`, never `datetime.now()`; tests freeze it with
+  the `frozen_clock` fixture.
+- Routers: use the dependencies in `app.core.deps` (`SessionDep`, `PrincipalDep`,
+  `require(Capability.X)`, `AdminDep`, `MetaDep`). Permissions come only from the matrix in
+  `app/core/auth.py`; never check role names in a router or service.
+- Services: one business operation = one transaction; write the audit row
+  (`app.core.audit.record`) and outbox event (`app.core.outbox.publish`) in the same
+  transaction, then `commit()`. Send email/SMS only after the commit, never inside it, and never
+  put secrets in an outbox payload.
+- Rate limits: `RateLimiter.enforce(Rule(...), subject)` in the router; values go in
+  `docs/DECISIONS.md`.
 - Tests run against real PostgreSQL/PostGIS and Redis, never SQLite or mocks for anything with
   constraints, locks or geography. Rule tests carry the rule ID in their name.
+  `tests/factories.py` creates users and bearer headers quickly.
 
 ## Gate checklist
 | Gate | Scope | Status |
 |---|---|---|
-| G0 | Scaffold: layout, compose, config, logging, request IDs, error envelope, health/ready/metrics, Alembic baseline, CI, lint/types, import-linter, this file | Done (awaiting owner approval) |
-| G1 | Identity, RBAC, audit logs, outbox + worker, rate limiting | Not started |
+| G0 | Scaffold: layout, compose, config, logging, request IDs, error envelope, health/ready/metrics, Alembic baseline, CI, lint/types, import-linter, this file | Done (approved) |
+| G1 | Identity, RBAC, audit logs, outbox + worker, rate limiting | Done (awaiting owner approval) |
 | G2 | Host onboarding, listings, uploads, admin verification, field encryption | Not started |
 | G3 | Geo discovery, seed (10k listings), first app pages | Not started |
 | G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Not started |

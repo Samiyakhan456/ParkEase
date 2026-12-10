@@ -3,11 +3,13 @@
 from sqlalchemy import create_engine, pool
 from sqlalchemy.schema import SchemaItem
 
+# Every model module is imported so autogenerate sees all tables.
+import app.core.audit
+import app.core.outbox
+import app.modules.identity.models  # noqa: F401
 from alembic import context
 from app.core.config import get_settings
 from app.core.db import Base
-
-# Domain models are imported here as modules arrive, so autogenerate can see them.
 
 config = context.config
 database_url = config.get_main_option("sqlalchemy.url") or get_settings().database_url

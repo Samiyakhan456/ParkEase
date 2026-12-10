@@ -1,5 +1,5 @@
 # Runtime dependencies, pinned to the latest stable releases at Gate 0 (2026-12-10).
-# Later gates add their own (PyJWT, argon2-cffi, cryptography, GeoAlchemy2, segno, ...).
+# Later gates add their own (cryptography, GeoAlchemy2, segno, ...).
 fastapi==0.166.0
 uvicorn[standard]==0.56.0
 pydantic==2.14.4
@@ -10,3 +10,7 @@ alembic==1.20.1
 redis==8.2.0
 structlog==26.1.0
 prometheus-client==0.26.0
+# Gate 1 (2026-12-10): identity
+PyJWT==2.15.1
+argon2-cffi==25.1.0
+email-validator==2.4.0

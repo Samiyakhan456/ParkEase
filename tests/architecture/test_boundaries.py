@@ -1,5 +1,6 @@
 """Module boundary rules (spec 6.2), enforced with import-linter (mandatory test 14)."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -58,3 +59,39 @@ def test_contract_allows_service_imports_and_imports_within_a_module(
     )
     check = _contract().check(fake_graph, verbose=False)
     assert check.kept, check.metadata
+
+
+_NO_HTTP_CONFIG = """
+[importlinter]
+root_package = fakeapp
+include_external_packages = True
+
+[importlinter:contract:no-http]
+name = Services contain no HTTP concepts
+type = forbidden
+source_modules =
+    fakeapp.modules.*.service
+forbidden_modules =
+    fastapi
+    starlette
+allow_indirect_imports = True
+"""
+
+
+def test_no_http_contract_catches_a_service_importing_fastapi(tmp_path: Path) -> None:
+    """The same wildcard contract as pyproject.toml, run on the fixture package, must break."""
+    config = tmp_path / "importlinter.ini"
+    config.write_text(_NO_HTTP_CONFIG)
+    lint_imports = shutil.which("lint-imports") or str(Path(sys.executable).parent / "lint-imports")
+    result = subprocess.run(
+        [lint_imports, "--config", str(config), "--no-cache"],
+        cwd=FIXTURES,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(FIXTURES)},
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "fakeapp.modules.gamma.service -> fastapi" in result.stdout
+    assert "beta.service" not in result.stdout  # services that import no framework pass

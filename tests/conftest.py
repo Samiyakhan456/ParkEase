@@ -1,18 +1,25 @@
-"""Shared fixtures. Tests run against the real PostgreSQL/PostGIS and Redis from
+"""Shared fixtures. Tests run against the real PostgreSQL/PostGIS, Redis and Mailpit from
 docker-compose (`make services`), never SQLite or mocks (spec section 18)."""
 
 import os
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from redis import Redis
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session, sessionmaker
 
 from alembic import command
+from app.core import clock
 from app.core.config import Settings
+from app.core.db import Base, make_engine, make_session_factory
+from app.core.messaging import OutgoingMessage, provider_unavailable
 from app.main import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,9 +27,12 @@ TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://parkease:parkease@localhost:5432/parkease_test"
 )
 TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
+TEST_SMTP_HOST = os.environ.get("TEST_SMTP_HOST", "localhost")
+TEST_MAILPIT_API = os.environ.get("TEST_MAILPIT_API", "http://localhost:8025")
 # Nothing listens on these: used to test how the app behaves when a dependency is down.
 UNREACHABLE_DATABASE_URL = "postgresql+psycopg://parkease:parkease@127.0.0.1:5499/parkease"
 UNREACHABLE_REDIS_URL = "redis://127.0.0.1:6399/0"
+FROZEN_AT = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 
 
 def alembic_config(database_url: str) -> Config:
@@ -53,6 +63,8 @@ def make_settings(**overrides: object) -> Settings:
         "database_url": TEST_DATABASE_URL,
         "redis_url": TEST_REDIS_URL,
         "metrics_token": "",
+        "smtp_host": TEST_SMTP_HOST,
+        "public_base_url": "http://parkease.test",
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]
@@ -64,6 +76,70 @@ def settings(database_url: str) -> Settings:
 
 
 @pytest.fixture
-def client(settings: Settings) -> Iterator[TestClient]:
-    with TestClient(create_app(settings)) as test_client:
+def engine(database_url: str) -> Iterator[Engine]:
+    engine = make_engine(database_url)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def clean_db(engine: Engine) -> None:
+    """Empty every application table before the test (TRUNCATE is not blocked by the
+    append-only triggers, which guard UPDATE and DELETE)."""
+    tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
+    with engine.begin() as connection:
+        connection.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+
+
+@pytest.fixture
+def session_factory(engine: Engine, clean_db: None) -> sessionmaker[Session]:
+    return make_session_factory(engine)
+
+
+@pytest.fixture
+def redis_client() -> Iterator[Redis]:
+    """The test Redis database, emptied before the test."""
+    client = Redis.from_url(TEST_REDIS_URL)
+    client.flushdb()
+    yield client
+    client.close()
+
+
+class RecordingMessenger:
+    """Captures outgoing messages instead of sending them."""
+
+    def __init__(self) -> None:
+        self.messages: list[OutgoingMessage] = []
+        self.fail = False
+
+    def send(self, message: OutgoingMessage) -> None:
+        if self.fail:
+            raise provider_unavailable()
+        self.messages.append(message)
+
+
+@pytest.fixture
+def messenger() -> RecordingMessenger:
+    return RecordingMessenger()
+
+
+@pytest.fixture
+def app(
+    settings: Settings, clean_db: None, redis_client: Redis, messenger: RecordingMessenger
+) -> FastAPI:
+    app = create_app(settings)
+    app.state.messenger = messenger
+    return app
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def frozen_clock() -> Iterator[datetime]:
+    clock.freeze(FROZEN_AT)
+    yield FROZEN_AT
+    clock.unfreeze()

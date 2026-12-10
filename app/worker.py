@@ -1,8 +1,8 @@
 """Worker process: `python -m app.worker`.
 
-Gate 0 provides the process itself: it starts, idles and stops cleanly on SIGTERM/SIGINT.
-The outbox dispatcher, reservation expiry and scheduled jobs are added from Gate 1 (spec
-section 4: one worker process, safe to run in several instances with SKIP LOCKED).
+Runs the outbox dispatcher (spec 6.4): claims due events with SKIP LOCKED, so several workers
+can run side by side, and on SIGTERM/SIGINT finishes the event in flight before exiting
+(spec 16.2). Reservation expiry and scheduled jobs join this loop in later gates.
 """
 
 import signal
@@ -10,16 +10,39 @@ import threading
 from types import FrameType
 
 from app.core.config import Settings, get_settings
+from app.core.db import make_engine, make_session_factory
 from app.core.logging import configure_logging, get_logger
+from app.core.outbox import HandlerRegistry, OutboxDispatcher
 
 log = get_logger("app.worker")
 
 
-def run(settings: Settings, stop: threading.Event) -> None:
+def build_registry() -> HandlerRegistry:
+    """Event handlers by topic. Modules register theirs here as they arrive (Notification,
+    Risk, ...); events nobody handles yet are marked done."""
+    return HandlerRegistry()
+
+
+def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | None = None) -> None:
+    engine = make_engine(settings.database_url)
+    dispatcher = OutboxDispatcher(
+        make_session_factory(engine),
+        registry or build_registry(),
+        max_attempts=settings.outbox_max_attempts,
+    )
     log.info("worker.started", env=settings.env, poll_seconds=settings.worker_poll_seconds)
-    while not stop.wait(settings.worker_poll_seconds):
-        pass  # Jobs run here from Gate 1.
-    log.info("worker.stopped")
+    try:
+        while not stop.is_set():
+            try:
+                processed = dispatcher.run_batch(should_stop=stop.is_set)
+            except Exception:  # the database may be briefly unavailable; keep the worker alive
+                log.exception("worker.batch_failed")
+                processed = 0
+            if processed == 0:
+                stop.wait(settings.worker_poll_seconds)
+    finally:
+        engine.dispose()
+        log.info("worker.stopped")
 
 
 def main() -> None:

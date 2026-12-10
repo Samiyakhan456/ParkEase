@@ -72,7 +72,7 @@ def test_metrics_require_the_token_when_one_is_set(database_url: str) -> None:
 
 
 def test_metrics_are_not_served_in_production_without_a_token(database_url: str) -> None:
-    settings = make_settings(database_url=database_url, env="production")
+    settings = make_settings(database_url=database_url, env="production", jwt_secret="p" * 40)
     with TestClient(create_app(settings)) as client:
         response = client.get("/metrics")
     assert response.status_code == 404

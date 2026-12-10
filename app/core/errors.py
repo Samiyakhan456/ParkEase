@@ -23,12 +23,15 @@ class AppError(Exception):
         message: str,
         status_code: int = 400,
         details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
         self.details = details or {}
+        # Response headers, e.g. Retry-After on RATE_LIMITED, WWW-Authenticate on 401.
+        self.headers = headers
 
 
 # Codes for errors raised by the framework itself (unknown path, wrong method, ...).
@@ -67,6 +70,7 @@ async def _app_error_handler(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(
         error_body(exc.code, exc.message, _request_id(request), exc.details),
         status_code=exc.status_code,
+        headers=exc.headers,
     )
 
 

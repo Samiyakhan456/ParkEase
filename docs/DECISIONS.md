@@ -85,6 +85,94 @@ reason (spec section 0, item 4). Newest at the bottom of each section.
   The library's request logging (full URLs) is turned down to WARNING so query strings never
   reach the logs.
 
+### D11. Identity details the spec left open (Gate 1)
+- **Sessions:** the refresh token lives only in an HttpOnly, SameSite=Lax cookie scoped to
+  `/api/v1/auth`; `Secure` is added in production only, because development and tests run on
+  plain HTTP. Every authenticated request reloads the user by primary key, so suspension and
+  deactivation take effect immediately (spec AUTH-R2 allowed a short TTL instead).
+- **Reuse detection:** "reuse" means presenting a refresh token that was already rotated. The
+  family is the chain of `replaced_by` links from that token, walked with a recursive query, so
+  no extra column is needed. Reuse revokes the chain and publishes
+  `identity.refresh_token_reused`; the risk flag itself is created by the Risk module from that
+  event (Gate 8, RISK-F1). Logged-out or otherwise revoked tokens are simply refused.
+- **What each answer reveals:** login and forgot-password answer identically whether or not the
+  account exists, and an unknown login takes as long as a wrong password (a dummy Argon2 check).
+  Registration cannot hide that an email or phone is taken; it answers `409 ACCOUNT_EXISTS` and
+  is rate limited per IP.
+- **Phone verification:** the OTP endpoints act on the signed-in user's own phone.
+  `users.verification_status` tracks it: NOT_SUBMITTED, then PENDING once a code is sent, then
+  VERIFIED. A new code or a phone change invalidates earlier codes. Email verification is not
+  built: the spec lists no endpoint for it, so `email_verified_at` stays empty for now.
+- **Password reset:** links last 30 minutes (the spec gives no value) and go to the channel the
+  user typed (email or phone). A new link invalidates earlier ones. Password change, password
+  reset and deactivation revoke every refresh token (all devices sign in again).
+- **Hashing:** Argon2id with argon2-cffi's RFC 9106 defaults (64 MiB, 3 passes); weaker hashes
+  are upgraded at the next login. Passwords are 10 to 128 characters. Refresh and reset tokens
+  are 256-bit random values stored as SHA-256. OTPs are stored as an HMAC keyed with a key
+  derived from `JWT_SECRET`, so a database copy alone cannot brute-force the 6 digits.
+- **Admin rules:** an admin cannot suspend their own account; reactivation works from SUSPENDED
+  or DEACTIVATED. The first admin is created with `make create-admin` (the password is typed at
+  a prompt, never passed as an argument); there is no sign-up path to ADMIN.
+- **Error codes added to spec 14.2:** `ACCOUNT_EXISTS` (409), `OTP_INVALID` (400),
+  `RESET_TOKEN_INVALID` (400), `PHONE_ALREADY_VERIFIED` (409). A missing or wrong current
+  password is `403 FORBIDDEN` with `details.field = "current_password"`.
+- **Schema additions:** indexes on the `user_id` columns of `otp_codes`, `refresh_tokens` and
+  `password_reset_tokens` (look-ups by user); no columns were added or changed.
+
+### D12. Development SMS goes to Mailpit (Gate 1, owner's choice)
+- **Decision:** the development SMS provider sends each text as an email to
+  `<digits>@sms.parkease.invalid` in Mailpit (http://localhost:8025). Logs record only that a
+  message was sent and its purpose.
+- **Alternatives:** the spec's log provider (would write OTP codes to the log, which the spec
+  also forbids), or a log line with the code masked (codes unreadable, so phone verification
+  could not be tried by hand).
+- **Reason:** owner's choice on 2026-12-10, resolving the conflict between spec 2.3 ("the dev
+  provider writes to the log") and spec 0 item 6 ("never log OTP codes").
+
+### D13. Rate limits (Gate 1)
+- **Decision:** token buckets (capacity, refilled evenly over the period) in Redis via one Lua
+  script, keyed by an HMAC of the subject so no email, phone or IP is stored in Redis. When
+  Redis is missing or fails, a per-process limiter takes over, one warning is logged, and Redis
+  is retried after 30 seconds. Limits:
+
+  | Endpoint | Limit |
+  |---|---|
+  | register | 10 per hour per IP |
+  | login | 20 per minute per IP, and 10 per 15 minutes per identifier |
+  | refresh | 30 per minute per IP |
+  | OTP request | 3 per 10 minutes per user, and 10 per hour per IP |
+  | OTP verify | 10 per 10 minutes per user (each code also allows only 5 attempts) |
+  | forgot password | 10 per hour per IP, and 3 per hour per identifier |
+  | reset password | 10 per 15 minutes per IP |
+- **Trade-off:** the per-identifier login limit lets someone slow down logins to another
+  person's account. It is short (15 minutes) and the alternative, no per-account limit, allows
+  distributed password guessing.
+- **Known gap:** the client IP is the direct peer. Behind a reverse proxy, Uvicorn's proxy
+  headers must be configured or every request shares the proxy's IP.
+
+### D14. Outbox and worker (Gate 1)
+- **Decision:** statuses PENDING, DONE, FAILED. The worker claims one event at a time with
+  `FOR UPDATE SKIP LOCKED` and runs its handlers inside a savepoint in the same transaction as
+  the DONE mark, so a handler's writes commit exactly once and a failure rolls them back while
+  keeping the claim. Retries back off 2 s, 4 s, 8 s ... up to 5 minutes; after 10 attempts
+  (`OUTBOX_MAX_ATTEMPTS`) the event is FAILED and left for inspection. Events with no handler
+  yet are marked DONE. SIGTERM finishes the event in flight.
+- **Messages for sign-in flows do not go through the outbox:** OTP codes and reset links are
+  sent right after their transaction commits. Putting them in the outbox would store the code
+  or link in plain text in `outbox_events.payload`.
+
+### D15. Audit rows for self-service actions (Gate 1)
+- **Decision:** besides admin actions (AUTH-R4), changes that affect account access are
+  audited: password change and reset, email/phone change, deactivation, admin creation. For a
+  user acting on their own account `actor_role` is empty; for admins it is `ADMIN`. Snapshots
+  never include password hashes or tokens.
+
+### D16. Tests (Gate 1)
+- **Decision:** each database test starts by truncating every application table (TRUNCATE is
+  not blocked by the append-only triggers, which guard UPDATE and DELETE). Mailpit joins
+  `make services` and the CI services so email/SMS delivery is tested for real. Request
+  handlers are tested with a message recorder in place of SMTP.
+
 ## Frontend (landing page, decided with the owner before the backend)
 
 ### F1. Visual design departs from spec 15.2/15.3

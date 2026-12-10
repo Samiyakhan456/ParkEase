@@ -16,9 +16,13 @@ from app.core.config import Settings, get_settings
 from app.core.db import make_engine, make_session_factory
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging, get_logger
+from app.core.messaging import make_messenger
+from app.core.rate_limit import RateLimiter
 from app.core.redis import make_redis
 from app.core.request_context import RequestContextMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
+from app.modules.identity import service as identity_service
+from app.modules.identity.router import router as identity_router
 
 log = get_logger("app.main")
 
@@ -50,6 +54,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
     app.state.redis = redis_client
+    app.state.rate_limiter = RateLimiter(redis_client, key_secret=settings.jwt_secret)
+    app.state.messenger = make_messenger(settings)
+    # Identity decides who a bearer token belongs to (core/deps.py calls this on each request).
+    app.state.principal_loader = identity_service.load_principal
 
     register_error_handlers(app)
     # Added last = outermost: security headers wrap everything, including the
@@ -59,7 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     api = APIRouter(prefix="/api/v1")
-    # Domain routers are included here from Gate 1 onward.
+    api.include_router(identity_router, tags=["identity"])
     app.include_router(api)
 
     # Last, so API and operational routes match first.
