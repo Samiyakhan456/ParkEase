@@ -79,6 +79,7 @@ def test_metrics_are_not_served_in_production_without_a_token(database_url: str)
         jwt_secret="p" * 40,
         field_encryption_key=Fernet.generate_key().decode(),
         mock_webhook_secret="w" * 40,
+        qr_secrets='{"k1": "' + "q" * 40 + '"}',
     )
     app = create_app(settings)
     with TestClient(app) as client:

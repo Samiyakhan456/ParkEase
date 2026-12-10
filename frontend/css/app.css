@@ -528,3 +528,19 @@ button.pill-button {
   font-size: var(--text-sm);
   line-height: 1.45;
 }
+
+/* "My bookings" in the header: a link in the navigation on wide screens, this icon button
+   on phones, where the navigation is hidden (js/layout.js). */
+.site-header--app .site-header__bookings {
+  border-color: var(--color-line);
+}
+
+.site-header__bookings[aria-current="page"] {
+  color: var(--color-accent);
+}
+
+@media (min-width: 900px) {
+  .site-header__bookings {
+    display: none;
+  }
+}

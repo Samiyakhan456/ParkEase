@@ -63,6 +63,13 @@ def test_listing_deactivation_reaches_the_booking_module_LIST_R4() -> None:
     assert booking_handlers._listing_deactivated in handlers  # beside the geo cache handler
 
 
+def test_bookings_reach_the_access_and_payment_modules_QR_F1() -> None:
+    registry = build_registry(qr_active_kid="k7")
+    assert len(registry.handlers_for("booking.confirmed")) == 1  # the pass is issued
+    assert len(registry.handlers_for("booking.cancelled")) == 2  # refund, and pass revoked
+    assert len(registry.handlers_for("booking.completed")) == 1  # earnings released
+
+
 def test_the_worker_schedules_reservation_expiry_BOOK_F10() -> None:
     jobs = build_jobs(
         make_settings(

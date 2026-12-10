@@ -1,5 +1,5 @@
-"""Prometheus metrics. More business metrics (bookings, scans, outbox lag) are added by the
-gates that introduce them (spec section 16.4)."""
+"""Prometheus metrics. More business metrics (bookings, outbox lag) are added by the gates
+that introduce them (spec section 16.4)."""
 
 from prometheus_client import Counter, Histogram
 
@@ -28,4 +28,11 @@ PAYMENTS_SETTLED = Counter(
     "parkease_payments_settled_total",
     "Payments reaching a final provider status, by type and status (payment success rate).",
     ["payment_type", "status"],
+)
+
+ACCESS_SCANS = Counter(
+    "parkease_access_scans_total",
+    "Scans and manual overrides by action and result: granted, duplicate, or the failure "
+    "reason (successful QR scans and failed access attempts, spec 20.3).",
+    ["action", "result"],
 )

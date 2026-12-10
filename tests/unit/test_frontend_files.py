@@ -11,7 +11,7 @@ import pytest
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 VENDOR = FRONTEND / "vendor"
-PAGES = sorted(FRONTEND.glob("*.html"))
+PAGES = sorted(page for page in FRONTEND.rglob("*.html") if VENDOR not in page.parents)
 
 
 def test_vendored_files_match_their_recorded_hashes() -> None:
@@ -66,14 +66,19 @@ class _PageAudit(HTMLParser):
             self.local_files.append(reference)
 
 
-@pytest.mark.parametrize("page", PAGES, ids=[page.name for page in PAGES])
+@pytest.mark.parametrize("page", PAGES, ids=[str(page.relative_to(FRONTEND)) for page in PAGES])
 def test_pages_work_under_the_content_security_policy(page: Path) -> None:
     audit = _PageAudit()
     audit.feed(page.read_text())
     assert audit.problems == []
     assert audit.modules == 1, "one entry module per page (spec 15.1)"
     for reference in audit.local_files:
-        assert (FRONTEND / reference).is_file(), reference
+        target = FRONTEND / reference[1:] if reference.startswith("/") else page.parent / reference
+        assert target.is_file(), reference
+
+
+def test_the_scanner_page_is_checked_too() -> None:
+    assert FRONTEND / "scanner" / "index.html" in PAGES
 
 
 def test_scripts_never_build_html_from_strings_except_the_fixed_layout() -> None:

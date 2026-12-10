@@ -17,6 +17,7 @@ from app.core.jobs import PeriodicJob
 from app.core.logging import configure_logging, get_logger
 from app.core.outbox import HandlerRegistry, OutboxDispatcher
 from app.core.redis import make_redis
+from app.modules.access import handlers as access_handlers
 from app.modules.booking import handlers as booking_handlers
 from app.modules.booking import service as booking_service
 from app.modules.geo import handlers as geo_handlers
@@ -29,7 +30,9 @@ from app.modules.payment.providers import make_payment_provider
 log = get_logger("app.worker")
 
 
-def build_registry(geo_cache: GeoCache | None = None) -> HandlerRegistry:
+def build_registry(
+    geo_cache: GeoCache | None = None, *, qr_active_kid: str = "k1"
+) -> HandlerRegistry:
     """Event handlers by topic. Modules register theirs here as they arrive (Notification,
     Risk, ...); events nobody handles yet are marked done. Without a cache (no Redis), the
     search-cache handlers do nothing."""
@@ -37,6 +40,7 @@ def build_registry(geo_cache: GeoCache | None = None) -> HandlerRegistry:
     listing_handlers.register(registry)
     booking_handlers.register(registry)
     payment_handlers.register(registry)
+    access_handlers.register(registry, qr_active_kid)
     geo_handlers.register(registry, geo_cache or GeoCache(None, nearby_ttl_seconds=60))
     return registry
 
@@ -70,7 +74,7 @@ def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | N
     jobs = build_jobs(settings)
     dispatcher = OutboxDispatcher(
         session_factory,
-        registry or build_registry(geo_cache),
+        registry or build_registry(geo_cache, qr_active_kid=settings.qr_active_kid),
         max_attempts=settings.outbox_max_attempts,
     )
     log.info("worker.started", env=settings.env, poll_seconds=settings.worker_poll_seconds)

@@ -1,0 +1,88 @@
+/* The driver's QR entry pass (js/pass.js), on checkout.html and bookings.html: the code large
+   on white, with its reference, entry window and the identity notice beneath. */
+
+.pass {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  text-align: center;
+}
+
+.pass__title {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.pass__lead {
+  max-width: 34ch;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.pass__status {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.pass__status--problem {
+  color: var(--color-danger);
+}
+
+/* White all round, with a quiet zone, so any camera reads it in sun or shade. */
+.pass__code {
+  padding: var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: #fff;
+}
+
+.pass__image {
+  display: block;
+  width: min(68vw, 260px);
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.pass__facts {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  max-width: 340px;
+  font-size: var(--text-sm);
+}
+
+.pass__fact {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: 6px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.pass__fact dt {
+  color: var(--color-text-muted);
+}
+
+.pass__fact dd {
+  font-weight: 600;
+  text-align: right;
+}
+
+.pass__notice {
+  max-width: 40ch;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-card);
+  background: rgb(var(--color-accent-rgb) / 0.08);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.pass__hint {
+  max-width: 40ch;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}

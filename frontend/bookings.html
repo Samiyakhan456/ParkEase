@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My bookings | ParkEase</title>
+  <meta name="description" content="Your ParkEase bookings and their entry passes.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pass.css">
+  <link rel="stylesheet" href="css/pages/bookings.css">
+
+  <script type="module" src="js/pages/bookings.js"></script>
+</head>
+<body class="app-page app-page--bookings">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="bookings" aria-busy="true" data-bookings>
+    <header class="bookings__intro">
+      <h1 class="bookings__title">My bookings</h1>
+      <p class="bookings__lead">Open a confirmed booking to show its entry pass at the gate.</p>
+    </header>
+
+    <div class="bookings__loading" data-loading aria-hidden="true">
+      <div class="skeleton bookings__loading-card"></div>
+      <div class="skeleton bookings__loading-card"></div>
+      <div class="skeleton bookings__loading-card"></div>
+    </div>
+
+    <div class="bookings__problem" role="alert" data-problem hidden></div>
+
+    <div class="bookings__empty" data-empty hidden>
+      <p>You have no bookings yet.</p>
+      <a class="button" href="search.html">Find parking</a>
+    </div>
+
+    <ul class="booking-list" role="list" data-list hidden></ul>
+
+    <div class="bookings__more" data-more hidden>
+      <button class="button button--secondary" type="button" data-more-button>Show older bookings</button>
+    </div>
+  </main>
+
+  <dialog class="pass-dialog" aria-labelledby="pass-dialog-title" data-dialog>
+    <div class="pass-dialog__bar">
+      <div>
+        <h2 class="pass-dialog__title" id="pass-dialog-title" data-dialog-title></h2>
+        <p class="pass-dialog__when" data-dialog-when></p>
+      </div>
+      <button class="icon-button pass-dialog__close" type="button" aria-label="Close" data-dialog-close>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+    <div class="pass-dialog__body" data-dialog-pass></div>
+  </dialog>
+
+  <div data-site-footer></div>
+</body>
+</html>

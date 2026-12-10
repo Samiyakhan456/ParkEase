@@ -7,6 +7,7 @@ import { initLayout } from '../layout.js';
 import { ApiError, apiAuthed, apiPost } from '../api.js';
 import { loginUrl, signedInUser } from '../auth.js';
 import { VEHICLE_LABELS, formatPaise, plural } from '../format.js';
+import { PASS_STATUSES, showPass } from '../pass.js';
 import { cancellationText } from '../terms.js';
 import { formatPeriod } from '../time.js';
 
@@ -34,6 +35,7 @@ const dom = {
   pay: $('[data-pay]'),
   fail: $('[data-fail]'),
   status: $('[data-status]'),
+  pass: $('[data-pass]'),
   next: $('[data-next]'),
   nextPrimary: $('[data-next-primary]'),
   place: $('[data-place]'),
@@ -95,6 +97,7 @@ function stopCountdown() {
 function showState({ title, text, next = null, focus = true, terms = false }) {
   stopCountdown();
   dom.terms.hidden = !terms; // cancellation terms matter only to a live booking
+  dom.pass.hidden = true;
   dom.hold.hidden = true;
   dom.actions.hidden = true;
   dom.testNote.hidden = true;
@@ -129,10 +132,11 @@ async function showOutcome({ focus = true } = {}) {
     showState({
       title: 'You are booked',
       text: `Payment received. ${booking.listing.title} is yours for ${formatPeriod(booking.start_time, booking.end_time)}. Keep the reference ${reference(booking.id)}.`,
-      next: { label: 'View the space', href: listingUrl() },
+      next: { label: 'My bookings', href: 'bookings.html' },
       focus,
       terms: true,
     });
+    if (PASS_STATUSES.has(status)) await showPass(dom.pass, booking.id); // QR-F1
   } else if (status === 'FAILED') {
     showState({
       title: 'Your payment did not go through',
@@ -194,6 +198,7 @@ async function readBooking() {
 }
 
 // The provider's answer reaches the server by webhook; this asks the server how it went.
+// Once it is confirmed, the page shows the booking's QR entry pass.
 async function pollUntilSettled({ expectEnd = false } = {}) {
   for (let attempt = 0; attempt < POLL_LIMIT; attempt += 1) {
     try {

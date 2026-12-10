@@ -372,6 +372,9 @@ def insert_booking(
         "commission_bps": 1000,
         "cancellation_policy": {"full_refund_hours_before": 2, "partial_refund_bps": 5000},
         "penalty_policy": {"grace_minutes": 10, "block_minutes": 15, "fee_per_block_paise": 5000},
+        "penalty_host_share_bps": 8000,
+        "entry_early_minutes": 15,
+        "exit_allowance_hours": 24,
     }
     with session_factory() as session:
         session.add(
@@ -462,3 +465,46 @@ def paid_booking(
     )
     assert captured.json() == {"status": "applied"}, captured.text
     return dict(created.json()), intent
+
+
+# ---------- access ----------
+
+
+def scanner_key(
+    session_factory: sessionmaker[Session], listing_id: uuid.UUID, gate: str = "Main gate"
+) -> str:
+    """A scanner device at the listing's gate (made if needed); returns its key."""
+    from app.modules.access import service as access_service
+
+    with session_factory() as session:
+        return access_service.create_scanner_for_listing(
+            session, listing_id, gate, "Guard phone"
+        ).api_key
+
+
+def qr_pass(client: TestClient, headers: dict[str, str], booking_id: uuid.UUID | str) -> Any:
+    """GET /bookings/{id}/qr; returns the response."""
+    return client.get(f"/api/v1/bookings/{booking_id}/qr", headers=headers)
+
+
+def qr_token(client: TestClient, headers: dict[str, str], booking_id: uuid.UUID | str) -> str:
+    response = qr_pass(client, headers, booking_id)
+    assert response.status_code == 200, response.text
+    return str(response.json()["token"])
+
+
+def scan(
+    client: TestClient,
+    key: str,
+    token: str,
+    action: str = "ENTRY",
+    request_id: uuid.UUID | str | None = None,
+) -> dict[str, Any]:
+    """POST /access/scan (always 200); returns the decision."""
+    response = client.post(
+        "/api/v1/access/scan",
+        headers={"X-Scanner-Key": key},
+        json={"token": token, "action": action, "request_id": str(request_id or uuid.uuid4())},
+    )
+    assert response.status_code == 200, response.text
+    return dict(response.json())

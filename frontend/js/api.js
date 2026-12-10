@@ -74,8 +74,9 @@ async function send(url, init) {
   return body;
 }
 
-export async function apiGet(path, params = {}, { signal, searchSession = false } = {}) {
-  const headers = { Accept: 'application/json' };
+// `headers` may add a header the call needs, such as the scanner page's X-Scanner-Key.
+export async function apiGet(path, params = {}, { signal, searchSession = false, headers: extra = {} } = {}) {
+  const headers = { ...extra, Accept: 'application/json' };
   if (searchSession) {
     const id = searchSessionId();
     if (id) headers['X-Search-Session'] = id;
@@ -83,11 +84,11 @@ export async function apiGet(path, params = {}, { signal, searchSession = false 
   return send(buildUrl(path, params), { headers, signal });
 }
 
-// For public calls such as /bookings/quote and /auth/login.
-export async function apiPost(path, body, { signal } = {}) {
+// For calls without a sign-in, such as /bookings/quote, /auth/login and /access/scan.
+export async function apiPost(path, body, { signal, headers = {} } = {}) {
   return send(buildUrl(path, {}), {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    headers: { ...headers, Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal,
   });

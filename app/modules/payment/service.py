@@ -752,7 +752,7 @@ def _complete_refund(session: Session, refund: Payment, provider_refund_id: str)
             refunded_before_paise=refunded_before,
             refund_paise=refund.amount_paise,
             host_id=terms.host_id,
-            completed=terms.status == "COMPLETED",
+            completed=_released(session, original.booking_id),
         ),
         payment_id=refund.id,
         booking_id=original.booking_id,
@@ -765,6 +765,50 @@ def _complete_refund(session: Session, refund: Payment, provider_refund_id: str)
     )
     PAYMENTS_SETTLED.labels("REFUND", "REFUNDED").inc()
     log.info("payment.refunded", refund_id=str(refund.id), original_status=original.status)
+
+
+def _released(session: Session, booking_id: uuid.UUID) -> bool:
+    """Whether the booking's earnings moved from HOST_PENDING to HOST_AVAILABLE."""
+    return (
+        session.scalar(
+            select(LedgerEntry.id)
+            .where(LedgerEntry.booking_id == booking_id, LedgerEntry.entry_type == "RELEASE")
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def release_completed_booking(session: Session, booking_id: uuid.UUID) -> int:
+    """`booking.completed` handler (spec 8.12): what the host still has pending for the
+    booking becomes available for payout. Idempotent, in the dispatcher's transaction; the
+    payment's lock orders it with refunds, which then come from HOST_AVAILABLE. Returns the
+    amount released. (Holding earnings back for open disputes comes with disputes, Gate 8.)"""
+    payment = session.scalar(
+        select(Payment)
+        .where(Payment.booking_id == booking_id, Payment.payment_type == "BOOKING")
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if payment is None or _released(session, booking_id):
+        return 0
+    terms = booking_service.payment_terms(session, booking_id)
+    pending = (
+        session.scalar(
+            select(func.coalesce(func.sum(LedgerEntry.amount_paise), 0)).where(
+                LedgerEntry.booking_id == booking_id,
+                LedgerEntry.account == ledger.host_pending(terms.host_id),
+            )
+        )
+        or 0
+    )
+    entries = ledger.release(int(pending), terms.host_id)
+    if not entries:
+        return 0
+    _post(session, entries, payment_id=payment.id, booking_id=booking_id, ref="release")
+    _record(session, payment, "earnings_released", payment.status, payment.status)
+    log.info("payment.earnings_released", booking_id=str(booking_id), amount_paise=int(pending))
+    return int(pending)
 
 
 def pay_refund(session: Session, provider: PaymentProvider, refund_id: uuid.UUID) -> bool:

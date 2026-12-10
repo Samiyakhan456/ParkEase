@@ -46,6 +46,10 @@ def test_swagger_ui_gets_its_own_policy_and_loads(client: TestClient) -> None:
     [
         ("/search.html", "text/html"),
         ("/listing.html", "text/html"),
+        ("/bookings.html", "text/html"),
+        ("/scanner/", "text/html"),
+        ("/js/pages/scanner.js", "text/javascript"),
+        ("/vendor/jsqr/jsQR.js", "text/javascript"),
         ("/js/pages/search.js", "text/javascript"),
         ("/vendor/leaflet/leaflet.js", "text/javascript"),
         ("/vendor/leaflet/leaflet.css", "text/css"),
@@ -62,6 +66,12 @@ def test_app_pages_and_map_library_are_served(
         content_type,
         "application/javascript" if content_type == "text/javascript" else content_type,
     }
+
+
+def test_the_scanner_page_may_use_the_camera_but_not_the_microphone(client: TestClient) -> None:
+    policy = client.get("/scanner/").headers["Permissions-Policy"]
+    assert "camera=(self)" in policy
+    assert "microphone=()" in policy
 
 
 def test_the_policy_lets_the_map_load_openstreetmap_tiles(client: TestClient) -> None:

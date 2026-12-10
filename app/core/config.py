@@ -2,6 +2,8 @@
 
 import base64
 import binascii
+import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
@@ -21,6 +23,9 @@ DEVELOPMENT_FIELD_ENCRYPTION_KEY = "REMOVED-RETIRED-DEV-SECRET"
 # Signs the mock payment provider's webhooks outside production when MOCK_WEBHOOK_SECRET is
 # empty. Production refuses it.
 DEVELOPMENT_MOCK_WEBHOOK_SECRET = "REMOVED-RETIRED-DEV-SECRET"  # noqa: S105
+# Signs QR passes outside production when QR_SECRETS is empty. Production refuses it.
+DEVELOPMENT_QR_SECRET = "REMOVED-RETIRED-DEV-SECRET"  # noqa: S105
+QR_KID_PATTERN = r"^[A-Za-z0-9_-]{1,16}$"
 
 
 class Settings(BaseSettings):
@@ -56,6 +61,14 @@ class Settings(BaseSettings):
     mock_penalty_fail: bool = False  # the mock refuses saved-method charges (penalties, Gate 7)
     # Where the API reaches itself: the mock gateway posts its signed webhooks here.
     internal_api_url: str = "http://127.0.0.1:8000"
+
+    # QR passes (spec 12.1): signing secrets by key id, as JSON ({"k1": "..."}). New passes
+    # are signed with QR_ACTIVE_KID; every key listed still verifies, so a key can be rotated
+    # while passes signed with the old one are in use (DECISIONS D54).
+    qr_secrets: str = ""
+    qr_active_kid: str = "k1"
+    # How many scans a scanner device may send per minute (spec 12.4).
+    scans_per_device_per_minute: int = Field(60, ge=1)
 
     # Identity (spec 2.3: access token 15 minutes, refresh token 7 days).
     jwt_secret: str = ""
@@ -139,9 +152,45 @@ class Settings(BaseSettings):
                 )
         elif not self.mock_webhook_secret:
             self.mock_webhook_secret = DEVELOPMENT_MOCK_WEBHOOK_SECRET
+        self._check_qr_secrets()
         if self.search_default_radius_m > self.search_max_radius_m:
             raise ValueError("SEARCH_DEFAULT_RADIUS_M must not exceed SEARCH_MAX_RADIUS_M")
         return self
+
+    def _check_qr_secrets(self) -> None:
+        if not self.qr_secrets.strip() and not self.is_production:
+            self.qr_secrets = json.dumps({self.qr_active_kid: DEVELOPMENT_QR_SECRET})
+        secrets = self.qr_secret_map
+        if not secrets or self.qr_active_kid not in secrets:
+            raise ValueError("QR_SECRETS must be a JSON object that includes QR_ACTIVE_KID")
+        for kid, secret in secrets.items():
+            if not re.match(QR_KID_PATTERN, kid) or not secret:
+                raise ValueError(
+                    "QR_SECRETS keys must be 1-16 letters, digits, _ or -, each with a secret"
+                )
+            if self.is_production and (
+                len(secret) < MIN_PRODUCTION_SECRET_LENGTH
+                or "change-me" in secret
+                or secret == DEVELOPMENT_QR_SECRET
+            ):
+                raise ValueError(
+                    f"QR_SECRETS[{kid!r}] must be a random value of at least "
+                    f"{MIN_PRODUCTION_SECRET_LENGTH} characters in production"
+                )
+
+    @property
+    def qr_secret_map(self) -> dict[str, str]:
+        """QR_SECRETS parsed: key id -> secret. Anything but a JSON object of strings is
+        refused at start-up."""
+        try:
+            parsed = json.loads(self.qr_secrets) if self.qr_secrets.strip() else {}
+        except json.JSONDecodeError as exc:
+            raise ValueError("QR_SECRETS must be a JSON object") from exc
+        if not isinstance(parsed, dict) or not all(
+            isinstance(kid, str) and isinstance(secret, str) for kid, secret in parsed.items()
+        ):
+            raise ValueError("QR_SECRETS must be a JSON object of strings")
+        return parsed
 
     @property
     def field_encryption_keys(self) -> list[str]:

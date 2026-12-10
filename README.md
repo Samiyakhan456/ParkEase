@@ -6,12 +6,13 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 5 of 9** (payments through a mock provider: checkout, signed webhooks, the
-ledger, refunds, confirmation recovery; sign-in and checkout pages) on top of bookings and
+Status: **Gate 6 of 9** (signed QR entry passes, gates and scanner devices, the scan endpoint
+with entry logs, revocation and manual override, the guard's scanner page, the driver's pass
+and a "My bookings" page) on top of payments through a mock provider (Gate 5), bookings and
 availability (Gate 4), map search and seed data (Gate 3), hosts and listings (Gate 2), accounts
-and roles (Gate 1), the scaffold and the landing page. QR entry comes next (Gate 6). See
-`CLAUDE.md` for the gate checklist and `ParkEase_Technical_Specification.md` for the full
-specification.
+and roles (Gate 1), the scaffold and the landing page. Penalties, notifications and scheduled
+jobs come next (Gate 7). See `CLAUDE.md` for the gate checklist and
+`ParkEase_Technical_Specification.md` for the full specification.
 
 ## Stack
 
@@ -19,8 +20,9 @@ Python 3.12 · FastAPI 0.166 · Pydantic 2.14 · SQLAlchemy 2.1 (synchronous, ps
 Alembic 1.20 · PostgreSQL 16 + PostGIS 3.7 · Redis 7 (optional) · structlog 26 ·
 prometheus-client 0.26 · PyJWT 2.15 (HS256) · argon2-cffi 25.1 (Argon2id) ·
 email-validator 2.4 · GeoAlchemy2 0.21 · cryptography 51 (Fernet) · Pillow 13 ·
-python-multipart 0.0.34 · vanilla HTML/CSS/JavaScript (ES modules, no build step) with
-Leaflet 1.9.4 and Leaflet.markercluster 1.5.3 (vendored) and OpenStreetMap tiles.
+python-multipart 0.0.34 · segno 1.6.6 (QR images) · vanilla HTML/CSS/JavaScript (ES
+modules, no build step) with Leaflet 1.9.4, Leaflet.markercluster 1.5.3 and jsQR 1.4.0
+(vendored) and OpenStreetMap tiles.
 Dev: pytest 9.2, Hypothesis 6.170, ruff 0.17, mypy 2.4 (strict), import-linter 2.17. Versions are pinned in
 `requirements*.txt`.
 
@@ -51,6 +53,20 @@ and open a space to get a live price for your times in its booking panel. "Reser
 asks you to log in or create an account, then holds the space and opens the checkout page.
 There, in development, "Pay" and "Simulate a failed payment" play the provider's side: they
 send signed webhooks to the API, which confirms or fails the booking. No real money moves.
+Once paid, checkout shows the entry pass (a QR code), and "My bookings" (`bookings.html`)
+opens it again.
+
+To try the gate, make a scanner key for the listing you booked (its id is in the listing
+page's address) and open the scanner page:
+
+```bash
+make create-scanner listing=<listing id>   # prints the key once; gate="..." name="..." optional
+```
+
+Open http://localhost:8000/scanner/ (on a phone, the camera needs https or localhost), enter
+the key, choose ENTRY or EXIT, and point the camera at the pass, or type or paste the pass
+code. Entry opens 15 minutes before the booking starts. "Manual override" needs the listing's
+host or an admin logged in on the same browser.
 
 ```bash
 make venv        # once: .venv with the dev tools
@@ -102,6 +118,14 @@ make down        # stop (data volumes are kept)
 | `POST /webhooks/payments/{provider}` | The provider's signed events (`mock`: `X-Mock-Signature`, HMAC-SHA256) |
 | `POST /admin/payments/{id}/refund` | Admin refund of part or all of a payment, with a reason; needs an `Idempotency-Key` |
 | `POST /dev/mock-gateway/{transaction}/complete?outcome=` | Development only: the mock provider's payment page (`success`, `failure`, `duplicate`, `out_of_order`) |
+| `GET /bookings/{id}/qr` | The driver's entry pass: signed token, QR as SVG, when entry opens and closes |
+| `POST /bookings/{id}/qr/revoke` | The listing's host or an admin cancels a pass, with a reason |
+| `POST`/`GET /hosts/me/gates` | A verified host's gates (one listing can have several) |
+| `POST /hosts/me/gates/{id}/devices`, `POST /hosts/me/devices/{id}/revoke` | Scanner devices: the key is shown once; revoking switches it off at once |
+| `GET /access/device` | The scanner checks its key (`X-Scanner-Key`) and learns its gate and listing |
+| `POST /access/scan` | Scanner only: ENTRY or EXIT with a new `request_id` per scan; always 200 with the decision and its reason |
+| `POST /access/override` | The listing's host or an admin lets a booking in or out by hand, with a reason |
+| `GET /hosts/me/access-logs`, `GET /admin/access-logs` | Every scan attempt, refusals included (filters: listing, gate, booking, action, success, time) |
 
 Access tokens last 15 minutes, refresh tokens 7 days. Every request re-checks the account, so a
 suspension takes effect at once. Roles follow the spec's permission matrix (section 3.2), held
@@ -143,6 +167,19 @@ policy allows; admins can refund part or all of a payment, never more than was c
 Every money movement writes balanced ledger entries (host and platform accounts), and the
 ledger and payment history are append-only (`docs/DECISIONS.md` D46-D53).
 
+**Entry and exit** (spec 12). A confirmed booking gets one entry pass: a token signed with
+HMAC-SHA256 (key id and secret from the environment, so keys can be rotated), valid from 15
+minutes before the start to 24 hours after the end, shown only to its driver as a QR code.
+The guard's scanner page sends each scan with its device key and a fresh request id. The
+server checks, in order: a repeated request (same answer again), the signature, expiry, that
+the pass belongs to this listing, revocation, then the booking's state and time, and logs
+every attempt, refusals included, in the same transaction as the check-in or check-out. A
+screenshot passed to a second car fails ("already entered"), and a partial unique index allows
+one successful entry and one exit per booking even under parallel scans. At exit the overstay
+fee is worked out from the booking's own penalty policy and stored (charging it is Gate 7),
+and the host's earnings move from pending to available. Hosts and admins can cancel a pass or
+let a car through by hand with a reason, which is logged and audited (D54-D60).
+
 ## Layout
 
 ```
@@ -161,13 +198,16 @@ app/modules/     domain modules, added gate by gate (boundaries enforced by impo
   booking/       quotes, pricing, the booking algorithm, the state machine, cancellation,
                  reservation expiry
   payment/       provider interface and mock provider, intents, webhooks, refunds, ledger,
-                 reconciliation, the development mock gateway
+                 reconciliation, the development mock gateway, earnings release
+  access/        QR passes (tokens, segno images), gates, scanner devices, the scan
+                 endpoint, entry logs, revocation, overrides, the gate controller interface,
+                 the create-scanner command
 app/main.py      FastAPI app factory; serves frontend/ at /
 app/worker.py    worker process: outbox dispatcher and periodic jobs (reservation expiry,
                  refunds, payment reconciliation)
 alembic/         migrations
-frontend/        static site: landing, search, listing, log in, register and checkout pages;
-                 vendor/ holds Leaflet
+frontend/        static site: landing, search, listing, log in, register, checkout and
+                 My bookings pages, and the guard's scanner/; vendor/ holds Leaflet and jsQR
 tests/           unit/, integration/, architecture/
 docs/            DECISIONS.md, TRACEABILITY.md
 docker/          PostGIS image, Prometheus config
@@ -177,10 +217,12 @@ scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built 
 
 ## Results
 
-| Check | Result (Gate 5) |
+| Check | Result (Gate 6) |
 |---|---|
-| Tests | 743 passed, none skipped (Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 315 s with coverage |
-| Coverage (`app/`) | 98% (payment service 96%, payment router, ledger and handlers 100%, booking service 94%) |
+| Tests | 846 passed, none skipped (Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 410 s with coverage |
+| Coverage (`app/`) | 98% (access service 95%; access router, tokens, schemas and handlers 100%; payment service 96%; booking service 94%) |
+| QR and access (spec 18 item 5) | forged, tampered (every single character, Hypothesis), expired, revoked, wrong-listing (reported as not found, nothing logged about the other booking) and malformed passes refused and logged; entry twice and exit without entry refused; a repeated `request_id` gets the first answer; 20 parallel entries: 1 granted; 10 parallel retries of one exit: 1 answer and 9 duplicates; a second successful entry written straight into the table is refused by the index; logs cannot be changed or deleted; passes survive a key rotation; scans work with Redis stopped; no pass token or scanner key in the logs |
+| Overstay (spec 8.10) | the spec's examples (10:00 free, 10:01 one block, 25:00 one, 25:01 two), one microsecond past the grace period is a block, and (Hypothesis) leaving later never costs less |
 | Concurrency (spec 10) | see below: no double booking in any run |
 | Payments | signed webhooks only (bad signature 401); each event applied once; out-of-order and wrong-amount events recorded and ignored; failed payments free the space; late payments revive or are refunded; recovery through the outbox and the reconcile job; refunds by policy, by admin (audited, idempotent), retried and failed after 5 attempts, re-claimed after a dead worker's lease |
 | Payment races | the same webhook delivered 20 times at once: applied once; 10 parallel admin refunds of 30% each: 3 succeed, 7 refused with `409 REFUND_EXCEEDS_CAPTURED` |
@@ -192,8 +234,8 @@ scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built 
 | State machines | every booking transition (all 49 status pairs, checked against the spec's table), host verification (18 pairs) and listing moderation (12 pairs) tested |
 | Lint, format, mypy strict (`app/` and the scripts), import contracts (3), `alembic check` | all pass |
 | Seed (Gate 3) | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing |
-| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline |
-| `make up` + `make check` from a clean copy (fresh virtualenv and volumes) | pass: the fresh database migrated to 0006 on start and seeded the same 10,000 listings (9,556 live); over HTTP a booking was paid through the mock gateway and confirmed, a badly signed webhook got 401, and after cancelling, the running worker paid the full refund within 6 s, with the ledger netting to zero; 743 tests in a fresh copy of the files to be committed. (Colima shares only the home folder, so the stack ran from the checkout with its own fresh volumes.) Also on the dev stack: a 50% cancellation refund paid by the worker within 6 s |
+| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline. Gate 6: after paying, checkout showed the pass, and its QR image decoded (jsQR and the browser's BarcodeDetector) to exactly the pass token; My bookings listed both bookings and opened and closed the pass dialog by keyboard, focus returning to its button; at 360 px the header fits with the bookings icon. The scanner (1280, 375 and 360 px): a wrong key refused; the camera loop with a test video stream, through BarcodeDetector and through jsQR, granted an entry and did not resend a pass held in view; pasted passes (garbage, forged, entry, exit, a second exit: "already left"); override shown to a driver as "Log in as host", then done as the host with a reason; a revoked key returned the scanner to sign-in; the only console error was the deliberate wrong key's 401 |
+| `make up` + `make check` from a clean copy (fresh virtualenv and volumes) | pass (Gate 6): the files to be committed, exported to a new folder, started with fresh volumes; the database migrated to 0007 on start and seeded 10,000 listings (9,556 live). Over HTTP: no pass before paying (409); paid through the mock gateway; the worker issued the pass; `make create-scanner` made a key; a wrong key 401; a tampered pass refused; entry granted, the same request again a duplicate, a second entry refused; exit granted on time (no fee); a second exit "already left"; the booking `COMPLETED`, the host's earnings released, and six log rows, the bad pass's with no booking. No token or key in the API or worker logs. The same copy's fresh virtualenv ran `make check`: 846 passed |
 | CI | workflow written; not yet run on GitHub (no remote) |
 
 **Concurrency** (spec 10, `tests/integration/test_booking_concurrency.py`). 100 drivers book the
@@ -233,9 +275,18 @@ full load test (50 virtual users, bookings and scans) is Gate 8.
   provider of spec 11.1 is not built. Refunds are settled from the provider's answer to the
   refund call, which suits the mock; a provider that confirms refunds later by webhook would
   need that path (D49).
-- There is no "My bookings" page yet: after paying, the checkout page shows the booking
-  reference, and the API lists bookings. QR entry passes come in Gate 6, payment and refund
-  notifications in Gate 7, and a risk flag for bad webhook signatures in Gate 8.
+- Overstay fees are worked out and stored at exit but not yet charged (Gate 7, with
+  notifications). Bookings cannot be cancelled from "My bookings" yet (the API can).
+- There is no host page for gates and scanner devices yet: use the API or
+  `make create-scanner` (D58). The barrier controller is an interface with a no-op
+  implementation; the guard opens the barrier by hand.
+- The Redis fast-reject key for passes (spec 13, `qr:{id}`) is not built (Gate 8, "Redis
+  features"); scans read PostgreSQL only, which also means they work with Redis stopped.
+- The scanner's camera needs a secure address (https, or localhost on the same machine); on
+  plain http from another device, type or paste the pass instead. The camera was checked with
+  a test video stream in the in-app browser (Chromium), not with a real phone camera.
+- Risk rules (QR replay across gates, bad webhook signatures) come in Gate 8; the events
+  they need are already published.
 - The access token is kept in the browser's localStorage so tabs share it; the refresh token
   is an HttpOnly cookie (F4).
 - Idempotency keys are not yet cleaned up after they expire (Gate 7 scheduled jobs; D38).

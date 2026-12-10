@@ -627,6 +627,102 @@ idempotent. `next_retry_at` is also the queue of refunds to pay.
 - Booking responses now carry `payment_id`. The idempotency messages no longer mention
   bookings, since admin refunds use the same keys.
 
+### D54. QR passes (spec 12.1, QR-F1, QR-R3; Gate 6)
+- **One credential per booking** (`qr_credentials.booking_id` is unique), issued by the
+  `booking.confirmed` outbox handler, or by the first `GET /bookings/{id}/qr` if that event
+  has not been processed yet. A revoked pass is never replaced automatically.
+- **Validity:** from `start - entry_early_minutes` (15) to `end + exit_allowance_hours` (24),
+  both taken from the booking's snapshot (added to it in this gate; older bookings get the
+  defaults). Entry is still only allowed from 15 minutes before the start to the end (QR-R2);
+  the 24 hours let a late car out.
+- **Keys:** `QR_SECRETS` (JSON, key id to secret) and `QR_ACTIVE_KID` come from the
+  environment. Empty in development and tests means a fixed development secret. Production
+  refuses to start without the active key, with a secret under 32 characters, or with the
+  development secret. To rotate, add a key and make it active: existing passes keep verifying
+  under their own key. If a key is removed while passes signed with it are still valid, the
+  next `GET /bookings/{id}/qr` signs the pass again with the active key; an old screenshot then
+  stops working.
+- The token is never stored or logged. It is rebuilt from the credential row each time it is
+  shown, and rendered on the server by segno as an SVG data URI (`qr_svg`), dark navy on
+  white, error correction M.
+- `GET /bookings/{id}/qr` is the driver's own (404 for anyone else) and works for `CONFIRMED`
+  and `CHECKED_IN` bookings. Otherwise it answers `409 BOOKING_NOT_CONFIRMED` with a message
+  for the booking's status, or `409 QR_REVOKED` for a cancelled pass. These two codes are
+  borrowed from the scan failure reasons; spec 14.2 does not list them for 409.
+
+### D55. Scan order and answers (spec 12.2, ACCESS-R1-R3)
+- Steps as in spec 12.2, with one change: **a pass for another listing is `BOOKING_NOT_FOUND`
+  even if it was revoked**. The gate check comes before the revocation check, so a scanner can
+  never learn anything about a booking elsewhere (ACCESS-R3). Such a row is logged at the
+  scanner's listing with `booking_id` NULL; only the credential id is kept, for the Risk
+  module's replay rule in Gate 8. Host log answers never include it.
+- A repeated `request_id` from the same scanner waits on a transaction-level advisory lock for
+  the first attempt, then returns that attempt's stored answer with `duplicate: true` and logs
+  a `DUPLICATE_REQUEST` row. The same id from another scanner is a new scan.
+- Every attempt is logged, refusals included, in the transaction that decides it (with the
+  booking's transition and outbox events). `entry_logs` is append-only (trigger). The partial
+  unique index allows one successful ENTRY and one EXIT per booking; tested with 20 parallel
+  entries (1 granted) and 10 parallel retries of one exit (1 answered, 9 duplicates).
+- A second exit, or an entry after exit, keeps the spec's codes (`NOT_CHECKED_IN`,
+  `BOOKING_NOT_CONFIRMED`) but the message says "This car has already left: the booking is
+  complete.", so the guard is not told that the car never entered.
+- `/access/scan` always answers 200 (spec 14.2). The response adds `message` (plain words for
+  the guard) and, in `booking`, a reference (`PE-` and the first 8 characters of the id).
+
+### D56. Access tables (spec 5)
+- `entry_logs.spot_id` (the listing, NOT NULL) is added so host logs can be filtered by
+  listing, including rows without a booking (bad passes) or a gate (overrides without one).
+- `entry_logs.response` keeps the answer given, so duplicates return exactly the first answer.
+- `scanner_devices.revoked_at` records when a key was switched off; `is_active` is the switch.
+- `bookings.qr_credential_id` points at the booking's credential; the foreign key is added
+  after both tables exist (circular reference).
+
+### D57. Manual override (spec 12.3, QR-R7, ACCESS-F9)
+- `POST /access/override`: the listing's host (a verified host's own listing) or an admin,
+  with a reason of 3 to 300 characters; anyone else gets 404. An optional `gate_id` must be a
+  gate of that listing.
+- It follows the scan rules without the entry window: an entry needs a `CONFIRMED` booking,
+  an exit a `CHECKED_IN` one. One exception: an **override exit of a `CONFIRMED` booking** (the
+  car got in without a scan) records the check-in and then the completion, so the state
+  machine is never skipped. The overstay fee is computed as for a scan.
+- A revoked pass does not block an override: it is a deliberate decision by the host or
+  admin. Each override writes an `entry_logs` row (with `actor_user_id` and
+  `override_reason`) and an audit row. A refused override is logged and audited too.
+- Overrides do not call the gate controller: the guard opens the barrier by hand.
+
+### D58. Gates, scanner keys and rate limits (spec 12.4, 16.3)
+- Only a verified host adds gates (`403 HOST_NOT_VERIFIED` otherwise), to their own listings.
+- A scanner key is `pek_` plus 32 random bytes (URL-safe base64), shown once and stored as
+  SHA-256 (the key is long and random, so a slow hash is not needed). Revoking a device
+  takes effect on its next request.
+- `GET /access/device` (not in the spec) lets the scanner page check a key and show its gate
+  and listing.
+- **Owner's choice "API + make command":** there is no host page for gates yet.
+  `make create-scanner listing=<id> [gate=...] [name=...]` creates a gate (or reuses one with
+  that name) and a device, and prints the key once; it is audited as an operator action.
+- Rate limits: scans 60 per minute per device (`SCANS_PER_DEVICE_PER_MINUTE`); failed key
+  checks 30 per minute per IP; overrides 30 per minute per user; pass views 60 per minute per
+  user.
+- The `GateController` interface (`open`, `status`) is called after a granted scan has
+  committed, never for a duplicate or a refusal; its only implementation does nothing. A
+  controller error is logged and never undoes the decision.
+
+### D59. Completion, overstay and the host's earnings (spec 8.10, 8.12; Gate 6)
+- At exit, the fee is worked out from the booking's snapshot of the penalty policy (grace 10
+  minutes, blocks of 15 minutes, ₹50 a block) using server time only, and stored on the
+  booking (`late_minutes`, `late_fee_paise`, `checked_out_at`). `booking.completed` carries
+  it. **Charging the fee is Gate 7** (PEN-F4 to F7).
+- On `booking.completed`, the Payment module releases the host's share of the booking
+  (`HOST_PENDING` to `HOST_AVAILABLE`), once. A refund after that comes out of
+  `HOST_AVAILABLE`. Holding the release while a dispute is open comes with disputes in Gate 8.
+
+### D60. Left for later gates
+- **The Redis `qr:{credentialId}` fast-reject key (spec 13) is not built; it is Gate 8
+  ("Redis features").** A scan reads PostgreSQL only (one indexed lookup per credential), so
+  scans need no Redis; a test stops Redis and scans still work.
+- The scan's outbox events (`booking.checked_in`, `booking.completed`, `access.denied`) are
+  published now. Notifications use them in Gate 7, and the risk rules in Gate 8.
+
 ## Frontend (decided with the owner)
 
 ### F1. Visual design departs from spec 15.2/15.3
@@ -704,3 +800,26 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
 - **Not in this gate:** a "My bookings" page, the password-reset and phone-verification
   pages, and the QR entry pass (Gate 6). The confirmation asks the driver to keep the booking
   reference.
+
+### F5. Driver pass, My bookings and the gate scanner (owner's choices at Gate 6)
+- **"Checkout + My bookings":** after payment, checkout shows the entry pass (QR,
+  reference, when entry opens, when the booking ends, the identity notice). The new
+  `bookings.html` lists the driver's bookings (20 at a time) with their status, opens a
+  confirmed booking's pass in a dialog, and links to "Finish paying" for a held booking. It is
+  linked from the header when signed in; on phones, as a ticket icon. Cancelling, reviews and
+  disputes on this page come later.
+- **"Dark navy full-screen":** `scanner/index.html` is the one dark page. It uses spec 15.6's
+  layout in the site's deep navy and blue (the find-nearby band's `#0a2b5c` family) instead of
+  slate and lime, with green ACCESS GRANTED, red ACCESS DENIED and amber "Not checked" when
+  the server could not be asked (no connection, or an error). Every other page stays light (F2).
+- **Scanner behaviour:** the key is kept in `sessionStorage` only. The camera is read with
+  `BarcodeDetector` where the browser has it, otherwise with jsQR (vendored, loaded only
+  then); typing or pasting a pass is the fallback. Each scan gets a new `request_id`, and a
+  network failure retries twice with the same one. A pass held in front of the camera is sent
+  once; it is read again only after it has been out of view for 3 seconds, so one car does
+  not turn its own entry into "already entered". Controls rest for 1.5 seconds after each
+  scan. On a phone the camera box is shorter, so the answer shows without scrolling. The last
+  20 results are listed. A revoked key returns the scanner to its sign-in.
+- **Override on the scanner:** shown after a refusal that names a booking; it needs a host or
+  admin logged in on that device (otherwise a "Log in as host" link) and a reason.
+

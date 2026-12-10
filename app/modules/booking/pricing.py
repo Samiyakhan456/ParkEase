@@ -12,6 +12,7 @@ import calendar
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -93,3 +94,41 @@ def price(booking_type: str, start: datetime, end: datetime, rate_paise: int) ->
         unit_price_paise=rate_paise,
         amount_paise=units * rate_paise,
     )
+
+
+# ---------- overstay (spec 8.10, PEN-F1..F3) ----------
+
+_MICROSECONDS_PER_MINUTE = 60_000_000
+
+
+@dataclass(frozen=True)
+class Overstay:
+    late_minutes: Decimal  # beyond the grace period, 2 decimals
+    blocks: int
+    fee_paise: int
+
+
+def overstay(
+    scheduled_end: datetime,
+    actual_exit: datetime,
+    *,
+    grace_minutes: int,
+    block_minutes: int,
+    fee_per_block_paise: int,
+) -> Overstay:
+    """The late fee for leaving at `actual_exit` (server time, PEN-R1):
+
+        late_seconds = max(0, (exit - end) - grace)
+        late_blocks  = ceil(late_seconds / block)
+        late_fee     = late_blocks x fee_per_block
+
+    Computed in whole microseconds, so 10 min 00 s after the end with a 10-minute grace is
+    no fee and one microsecond more is a block."""
+    late_us = (actual_exit - scheduled_end) // timedelta(microseconds=1)
+    late_us = max(0, late_us - grace_minutes * _MICROSECONDS_PER_MINUTE)
+    block_us = block_minutes * _MICROSECONDS_PER_MINUTE
+    blocks = -(-late_us // block_us)
+    minutes = (Decimal(late_us) / _MICROSECONDS_PER_MINUTE).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    return Overstay(late_minutes=minutes, blocks=blocks, fee_paise=blocks * fee_per_block_paise)

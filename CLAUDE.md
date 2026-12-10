@@ -30,6 +30,7 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 | Apply migrations | `make migrate` (the api container also migrates on start) |
 | New migration | `make makemigrations name="add users"` (review it; add triggers by hand) |
 | First admin | `make create-admin email=ops@example.com` (asks for the password) |
+| Scanner key for a listing's gate (printed once) | `make create-scanner listing=<id> [gate="Main gate"] [name="Guard phone"]` |
 | Seed data (20 hosts, 10,000 listings; idempotent) | `make seed` (stack running) |
 | Search latency benchmark | `SEARCH_REQUESTS_PER_MINUTE=100000 make up`, `make seed`, then `make bench` |
 | Worker in the foreground | `make worker` |
@@ -99,8 +100,8 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
 | G2 | Host onboarding, listings, uploads, admin verification, field encryption | Done (approved) |
 | G3 | Geo discovery, seed (10k listings), first app pages | Done (approved) |
 | G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Done (approved) |
-| G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Done (awaiting approval) |
-| G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Not started |
+| G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Done (approved) |
+| G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Done (awaiting approval) |
 | G7 | Penalties, notifications, scheduled jobs | Not started |
 | G8 | Reviews, earnings/payouts, risk, disputes/admin, metrics, Redis features, load test | Not started |
 | G9 | Frontend polish, accessibility, demo seed, README diagrams, traceability complete | Not started |

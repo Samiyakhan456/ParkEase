@@ -54,6 +54,10 @@ def test_only_the_payment_module_writes_payments_and_the_ledger_PAY_R6() -> None
     _only_owner_writes("payment", ("payments", "payment_events", "ledger_entries"))
 
 
+def test_only_the_access_module_writes_passes_and_entry_logs() -> None:
+    _only_owner_writes("access", ("gates", "scanner_devices", "qr_credentials", "entry_logs"))
+
+
 @pytest.fixture
 def fake_graph(monkeypatch: pytest.MonkeyPatch) -> grimp.ImportGraph:
     monkeypatch.syspath_prepend(str(FIXTURES))

@@ -9,6 +9,7 @@ import app.core.audit
 import app.core.idempotency
 import app.core.outbox
 import app.core.platform_config
+import app.modules.access.models
 import app.modules.availability.models
 import app.modules.booking.models
 import app.modules.geo.models

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gate scanner | ParkEase</title>
+  <meta name="description" content="Scan ParkEase entry passes at the gate.">
+  <meta name="theme-color" content="#0a2b5c">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/scanner.css">
+
+  <script type="module" src="/js/pages/scanner.js"></script>
+</head>
+<body class="scanner-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="scan-bar">
+    <a class="brand scan-bar__brand" href="/">
+      <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <rect x="1.5" y="1.5" width="29" height="29" rx="8" fill="none" stroke="currentColor" stroke-width="2.2"/>
+        <path d="M12 23.5V8.5h5.6a4.6 4.6 0 0 1 0 9.2H12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="brand__name">ParkEase</span>
+      <span class="scan-bar__tag">Scanner</span>
+    </a>
+    <p class="scan-bar__device" data-device hidden></p>
+    <button class="scan-bar__switch" type="button" data-forget hidden>Switch device</button>
+  </header>
+
+  <main id="main" class="scanner" data-main>
+    <!-- Sign-in with the device key (kept in sessionStorage only, spec 15.6). -->
+    <section class="scan-signin" aria-labelledby="signin-title" data-signin hidden>
+      <h1 class="scan-signin__title" id="signin-title">Gate scanner</h1>
+      <p class="scan-signin__lead">Enter this device's scanner key. The parking's host gets it when they add the device, and it is shown only once.</p>
+      <form class="scan-signin__form" data-signin-form novalidate>
+        <label class="scan-label" for="scanner-key">Scanner key</label>
+        <input class="scan-input" id="scanner-key" name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="scanner-key-message" data-key>
+        <p class="scan-message" id="scanner-key-message" role="alert" data-signin-message></p>
+        <button class="scan-button" type="submit" data-signin-button>Start scanning</button>
+      </form>
+      <p class="scan-signin__note">The key stays in this browser tab only, and is forgotten when the tab closes.</p>
+    </section>
+
+    <!-- Scanning. -->
+    <div class="scan-layout" data-scanner hidden>
+      <div class="scan-layout__left">
+        <h1 class="visually-hidden">Scan entry passes</h1>
+        <fieldset class="mode">
+          <legend class="visually-hidden">Scan for</legend>
+          <label class="mode__option">
+            <input type="radio" name="mode" value="ENTRY" checked data-mode>
+            <span>Entry</span>
+          </label>
+          <label class="mode__option">
+            <input type="radio" name="mode" value="EXIT" data-mode>
+            <span>Exit</span>
+          </label>
+        </fieldset>
+
+        <div class="viewfinder" data-viewfinder>
+          <video class="viewfinder__video" muted playsinline aria-hidden="true" data-video></video>
+          <div class="viewfinder__frame" aria-hidden="true"></div>
+          <div class="viewfinder__idle" data-camera-idle>
+            <button class="scan-button" type="button" data-camera-start>Start camera</button>
+          </div>
+        </div>
+        <div class="camera-bar">
+          <p class="scan-status" aria-live="polite" data-camera-status></p>
+          <button class="camera-bar__stop" type="button" data-camera-stop hidden>Stop camera</button>
+        </div>
+
+        <details class="paste">
+          <summary class="paste__summary">Type or paste a pass instead</summary>
+          <form class="paste__form" data-paste-form novalidate>
+            <label class="scan-label" for="pass-token">Pass code</label>
+            <textarea class="scan-input paste__input" id="pass-token" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" data-paste></textarea>
+            <button class="scan-button" type="submit" data-paste-button>Check pass</button>
+          </form>
+        </details>
+      </div>
+
+      <div class="scan-layout__right">
+        <section class="result" aria-live="assertive" aria-atomic="true" data-result>
+          <p class="result__waiting" data-result-waiting>Scan a pass to see the result here.</p>
+          <div class="result__panel" data-result-panel hidden>
+            <p class="result__verdict" data-verdict></p>
+            <p class="result__message" data-result-message></p>
+            <dl class="result__facts" data-result-facts></dl>
+            <p class="result__late" data-result-late hidden></p>
+          </div>
+        </section>
+
+        <div class="override" data-override hidden>
+          <button class="scan-button scan-button--quiet" type="button" data-override-open>Manual override</button>
+          <p class="override__note" data-override-note hidden></p>
+          <form class="override__form" data-override-form novalidate hidden>
+            <label class="scan-label" for="override-reason">Why are you letting this car through?</label>
+            <textarea class="scan-input" id="override-reason" rows="2" minlength="3" maxlength="300" required aria-describedby="override-message" data-override-reason></textarea>
+            <p class="scan-message" id="override-message" role="alert" data-override-message></p>
+            <div class="override__actions">
+              <button class="scan-button" type="submit" data-override-submit></button>
+              <button class="scan-link" type="button" data-override-cancel>Cancel</button>
+            </div>
+          </form>
+        </div>
+
+        <p class="identity-notice">Check that the vehicle matches the booking: the QR is a credential, not proof of identity.</p>
+
+        <section class="history" aria-labelledby="history-title">
+          <h2 class="history__title" id="history-title">Last scans</h2>
+          <p class="history__empty" data-history-empty>No scans yet.</p>
+          <ol class="history__list" data-history></ol>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

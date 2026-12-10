@@ -101,7 +101,10 @@ class Booking(Base):
             initially="DEFERRED",
         )
     )
-    qr_credential_id: Mapped[uuid.UUID | None]  # FK to qr_credentials from Gate 6
+    # The booking's QR pass (spec 12), set by `link_qr_credential` when Access issues it.
+    qr_credential_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("qr_credentials.id", use_alter=True, name="fk_bookings_qr_credential_id")
+    )
     reserved_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checked_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

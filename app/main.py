@@ -25,6 +25,8 @@ from app.core.redis import make_redis
 from app.core.request_context import RequestContextMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.storage import LocalStorage
+from app.modules.access.gate_controller import NoopGateController
+from app.modules.access.router import router as access_router
 from app.modules.availability.router import router as availability_router
 from app.modules.booking.router import router as booking_router
 from app.modules.geo.cache import GeoCache
@@ -87,6 +89,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.payment_provider = make_payment_provider(settings)
     # The mock gateway posts its webhooks to the API over HTTP, as a provider would.
     app.state.webhook_sender = HttpWebhookSender(settings.internal_api_url)
+    # Automated barriers are future work (spec 8.8): the controller does nothing.
+    app.state.gate_controller = NoopGateController()
     # Identity decides who a bearer token belongs to (core/deps.py calls this on each request).
     app.state.principal_loader = identity_service.load_principal
 
@@ -106,6 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(availability_router, tags=["availability"])
     api.include_router(booking_router, tags=["bookings"])
     api.include_router(payment_router, tags=["payments"])
+    api.include_router(access_router, tags=["access"])
     if settings.mock_gateway_enabled:  # development and tests only (spec 11.2)
         api.include_router(mock_gateway_router, tags=["development"])
     api.include_router(public_config_router)

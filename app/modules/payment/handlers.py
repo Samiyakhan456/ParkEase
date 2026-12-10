@@ -22,7 +22,13 @@ def _booking_cancelled(session: Session, event: Event) -> None:
     )
 
 
+def _booking_completed(session: Session, event: Event) -> None:
+    """The host's earnings for a completed booking become available (spec 8.12)."""
+    service.release_completed_booking(session, uuid.UUID(event.payload["booking_id"]))
+
+
 def register(registry: HandlerRegistry) -> None:
     registry.register(service.PAYMENT_CAPTURED, _settle)
     registry.register(service.PAYMENT_AUTHORIZED, _settle)
     registry.register(booking_service.BOOKING_CANCELLED, _booking_cancelled)
+    registry.register(booking_service.BOOKING_COMPLETED, _booking_completed)

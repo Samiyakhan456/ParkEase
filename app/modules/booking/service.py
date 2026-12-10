@@ -25,6 +25,7 @@ expired is revived if a space is still free, DECISIONS D47) or `fail_from_paymen
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, Literal, Protocol, cast
 
 from psycopg import errors as pg_errors
@@ -37,7 +38,7 @@ from app.core.audit import RequestMeta
 from app.core.auth import Capability, Principal
 from app.core.errors import AppError
 from app.core.logging import get_logger
-from app.core.platform_config import Policies, load_policies
+from app.core.platform_config import DEFAULTS, Policies, load_policies
 from app.modules.availability import service as availability_service
 from app.modules.availability.schemas import AvailabilityResponse, ClosedReason, TimeWindow
 from app.modules.availability.service import HeldWindow, Interval
@@ -68,6 +69,9 @@ log = get_logger("app.booking")
 # Outbox topics: booking.created, then booking.<status> for every transition (ids only).
 BOOKING_CREATED = "booking.created"
 BOOKING_CANCELLED = "booking.cancelled"  # carries refund_paise, which the Payment module pays
+BOOKING_CONFIRMED = "booking.confirmed"  # Access issues the QR pass
+BOOKING_COMPLETED = "booking.completed"  # carries late_fee_paise; Payment releases the earnings
+NEVER_CONFIRMED = frozenset({"PENDING", "FAILED", "EXPIRED"})
 IDEMPOTENCY_SCOPE = "booking.create"
 SNAPSHOT_VERSION = 1
 AVAILABILITY_HORIZON = timedelta(days=14)
@@ -123,6 +127,30 @@ class PaymentTerms:
     commission_bps: int
     reserved_until: datetime | None
     payment_id: uuid.UUID | None
+
+
+@dataclass(frozen=True)
+class AccessBooking:
+    """What the Access module needs to know about a booking (spec 12)."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    listing_id: uuid.UUID
+    status: str
+    start_time: datetime
+    end_time: datetime
+    vehicle_type: str
+    entry_early_minutes: int
+    exit_allowance_hours: int
+    checked_in_at: datetime | None
+    checked_out_at: datetime | None
+    late_minutes: Decimal
+    late_fee_paise: int
+    qr_credential_id: uuid.UUID | None
+
+    @property
+    def entry_opens(self) -> datetime:
+        return self.start_time - timedelta(minutes=self.entry_early_minutes)
 
 
 @dataclass(frozen=True)
@@ -896,6 +924,149 @@ def fail_from_payment(session: Session, booking_id: uuid.UUID) -> bool:
         return False
     transition(session, booking, "FAILED", actor="payment", reason="payment_failed")
     return True
+
+
+# ---------- entry and exit (spec 9.2, 9.3, 12.2; called by the Access module) ----------
+
+
+def _access_view(booking: Booking) -> AccessBooking:
+    snapshot = booking.pricing_snapshot
+    return AccessBooking(
+        id=booking.id,
+        user_id=booking.user_id,
+        listing_id=booking.spot_id,
+        status=booking.status,
+        start_time=booking.start_time,
+        end_time=booking.end_time,
+        vehicle_type=booking.vehicle_type,
+        # Bookings made before Gate 6 have no access terms in their snapshot: the defaults.
+        entry_early_minutes=int(snapshot.get("entry_early_minutes", DEFAULTS.entry_early_minutes)),
+        exit_allowance_hours=int(
+            snapshot.get("exit_allowance_hours", DEFAULTS.exit_allowance_hours)
+        ),
+        checked_in_at=booking.checked_in_at,
+        checked_out_at=booking.checked_out_at,
+        late_minutes=booking.late_minutes,
+        late_fee_paise=booking.late_fee_paise,
+        qr_credential_id=booking.qr_credential_id,
+    )
+
+
+def _locked(session: Session, booking_id: uuid.UUID) -> Booking:
+    booking = session.get(Booking, booking_id, with_for_update=True, populate_existing=True)
+    if booking is None:
+        raise _not_found()
+    return booking
+
+
+def access_booking(
+    session: Session, booking_id: uuid.UUID, *, lock: bool = False
+) -> AccessBooking | None:
+    """The booking as Access sees it; `lock` takes the row lock that serialises scans of one
+    booking (spec 12.2 step 6)."""
+    booking = session.get(Booking, booking_id, with_for_update=lock, populate_existing=lock)
+    return None if booking is None else _access_view(booking)
+
+
+def link_qr_credential(session: Session, booking_id: uuid.UUID, credential_id: uuid.UUID) -> None:
+    """Record the booking's QR pass (bookings.qr_credential_id), in the caller's
+    transaction."""
+    booking = session.get(Booking, booking_id)
+    if booking is None:
+        raise _not_found()
+    booking.qr_credential_id = credential_id
+
+
+def check_in(
+    session: Session,
+    booking_id: uuid.UUID,
+    *,
+    actor: str,
+    meta: RequestMeta = audit.SYSTEM,
+    principal: Principal | None = None,
+    capability: Capability = Capability.BOOK_AND_PAY,
+    reason: str | None = None,
+) -> AccessBooking:
+    """CONFIRMED -> CHECKED_IN at server time (spec 9.2 step 7), in the caller's transaction.
+    The caller has checked the credential and the entry window."""
+    booking = _locked(session, booking_id)
+    now = clock.now()
+    transition(
+        session,
+        booking,
+        "CHECKED_IN",
+        actor=actor,
+        reason=reason,
+        meta=meta,
+        principal=principal,
+        capability=capability,
+        event={"checked_in_at": now.isoformat()},
+    )
+    booking.checked_in_at = now
+    return _access_view(booking)
+
+
+def complete(
+    session: Session,
+    booking_id: uuid.UUID,
+    *,
+    actor: str,
+    meta: RequestMeta = audit.SYSTEM,
+    principal: Principal | None = None,
+    capability: Capability = Capability.BOOK_AND_PAY,
+    reason: str | None = None,
+    without_check_in: bool = False,
+) -> AccessBooking:
+    """CHECKED_IN -> COMPLETED at server time with the overstay fee from the booking's own
+    penalty policy (spec 9.3, 8.10; PEN-R1, PEN-R3), in the caller's transaction. The fee is
+    collected afterwards from the `booking.completed` event (PEN-R7, Gate 7).
+    `without_check_in` is the manual-override exit of a booking that never checked in
+    (QR-R7): it passes through CHECKED_IN, so the history shows both steps (DECISIONS D57)."""
+    booking = _locked(session, booking_id)
+    now = clock.now()
+    if without_check_in and booking.status == "CONFIRMED":
+        transition(
+            session,
+            booking,
+            "CHECKED_IN",
+            actor=actor,
+            reason=reason or "override_exit_without_entry",
+            meta=meta,
+            principal=principal,
+            capability=capability,
+            event={"checked_in_at": now.isoformat(), "without_check_in": True},
+        )
+        booking.checked_in_at = now
+    policy = booking.pricing_snapshot["penalty_policy"]
+    late = pricing.overstay(
+        booking.end_time,
+        now,
+        grace_minutes=int(policy["grace_minutes"]),
+        block_minutes=int(policy["block_minutes"]),
+        fee_per_block_paise=int(policy["fee_per_block_paise"]),
+    )
+    if booking.status != "CHECKED_IN":
+        raise _invalid_transition(booking.status, "COMPLETED")
+    booking.checked_out_at = now
+    booking.late_minutes = late.late_minutes
+    booking.late_fee_paise = late.fee_paise
+    transition(
+        session,
+        booking,
+        "COMPLETED",
+        actor=actor,
+        reason=reason,
+        meta=meta,
+        principal=principal,
+        capability=capability,
+        event={
+            "checked_out_at": now.isoformat(),
+            "late_minutes": str(late.late_minutes),
+            "late_fee_paise": late.fee_paise,
+            "penalty_host_share_bps": booking.pricing_snapshot.get("penalty_host_share_bps"),
+        },
+    )
+    return _access_view(booking)
 
 
 # ---------- reservation expiry (BOOK-F10, AVAIL-R4) ----------

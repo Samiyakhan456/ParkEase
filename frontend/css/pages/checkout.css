@@ -246,3 +246,8 @@
     width: 100%;
   }
 }
+
+/* ---------- The entry pass, once booked ---------- */
+.pay-card__pass {
+  margin-top: var(--space-5);
+}
