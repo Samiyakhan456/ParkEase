@@ -1,0 +1,1029 @@
+/*
+ * Landing page: hero (blue car under a daytime sky) and "How it works", where the CTA leads.
+ *
+ * Scene coordinates are "photo units": pixels of the 736 x 736 reference photo
+ * (CAR BACKGROUND.jpg). `.scene__world` is that photo frame, scaled by --u
+ * (CSS px per photo unit); the plate, bay markings and car are placed inside it
+ * with the numbers from js/hero/scene-geometry.js, so they always stay registered.
+ * The sky's clouds are cut from the owner's photos in ParkEase/sky/ by
+ * scripts/hero/build_sky_assets.py.
+ */
+
+/* ---------- Hero layout ---------- */
+.hero {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  min-height: 100svh;
+  overflow: hidden;
+  background: var(--color-bg);
+}
+
+.hero__inner {
+  position: relative;
+  z-index: 1;
+  max-width: var(--page-max);
+  margin-inline: auto;
+  padding: calc(var(--header-height) + clamp(40px, 11svh, 150px)) var(--gutter) var(--space-8);
+}
+
+.hero__title {
+  font-size: clamp(2rem, 0.9rem + 4.6vw, 4.75rem);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.005em;
+  text-transform: uppercase;
+}
+
+/* Each phrase starts a new line but stays an inline box, so when a phrase wraps on
+   a narrow screen every visual line gets its own gradient (box-decoration-break). */
+.hero__title-line {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.hero__title-line::after {
+  content: "\A";
+  white-space: pre;
+}
+
+/* Navy headline with a slight deepening towards the bottom; plain navy where unsupported. */
+@supports ((background-clip: text) or (-webkit-background-clip: text)) {
+  .hero__title-line {
+    background: linear-gradient(180deg, var(--color-headline-top) 18%, var(--color-headline-bottom) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+.hero__subtitle {
+  margin-top: var(--space-5);
+  color: var(--color-text-muted);
+  font-size: clamp(1rem, 0.88rem + 0.5vw, 1.3rem);
+  font-weight: 300;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hero__actions {
+  margin-top: clamp(var(--space-6), 4svh, var(--space-7));
+}
+
+/* ---------- Scene ---------- */
+.scene {
+  /* Desktop framing: car on the right, about 46% of the viewport wide. */
+  --u: min(calc(46vw / 569), calc(38svh / 254), 1.7px);
+  --car-x: calc(50% + min(100vw, var(--page-max)) * 0.14);
+  --car-y: 80%;
+  /* The camera's horizon (photo v = 295) lies 196.51 units above the car's ground anchor:
+     sky above it, pavement below. */
+  --horizon-y: calc(var(--car-y) - 196.51 * var(--u));
+  --sky-top: 0px;
+
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+/* ---------- Sky and ground ---------- */
+/* Colours are gradients measured from the horizon in photo units, so they line up
+   with the car photo's perspective at every size; images add the detail. */
+.scene__sky {
+  position: absolute;
+  top: var(--sky-top);
+  right: 0;
+  bottom: calc(100% - var(--horizon-y) - 2 * var(--u)); /* tucks under the ground */
+  left: 0;
+  overflow: hidden;
+  /* Daytime blue, sampled from the photos and lightened: pale at the horizon. */
+  background: linear-gradient(to top,
+    #e3eef8 calc(2 * var(--u)),
+    #cfe3f3 calc(16 * var(--u)),
+    #a9cdeb calc(64 * var(--u)),
+    #84b7e2 calc(150 * var(--u)),
+    #6aa5d9 calc(260 * var(--u)),
+    #5596d0 calc(420 * var(--u)));
+}
+
+/* Over the clouds: a pale wash on the left so the navy headline reads even when a
+   white cloud drifts behind it. */
+.scene__sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(245 249 252 / 0.88), rgb(245 249 252 / 0.72) 36%, rgb(245 249 252 / 0.24) 56%, rgb(245 249 252 / 0) 72%);
+}
+
+/* Each cloud strip is four copies of a seamless tile and drifts by exactly one tile
+   per cycle, so the loop never jumps. Horizon banks stand on the horizon (their cut
+   bases hide below it) and move slowest; the higher clouds pass in front. */
+.scene__clouds {
+  --cloud-h: calc(280 * var(--u));
+  --cloud-tile: calc(var(--cloud-h) * 3200 / 640);
+  position: absolute;
+  bottom: calc(-30 * var(--u));
+  left: 0;
+  width: calc(4 * var(--cloud-tile));
+  height: var(--cloud-h);
+  background: url("../../assets/img/hero/sky-clouds-horizon.webp") repeat-x 0 0 / var(--cloud-tile) 100%;
+  /* The banks' bases thin out into the horizon haze instead of ending in a cut
+     (the horizon is 30 units above this element's bottom). */
+  -webkit-mask-image: linear-gradient(to top, transparent calc(30 * var(--u)), rgb(0 0 0 / 0.6) calc(44 * var(--u)), #000 calc(72 * var(--u)));
+  mask-image: linear-gradient(to top, transparent calc(30 * var(--u)), rgb(0 0 0 / 0.6) calc(44 * var(--u)), #000 calc(72 * var(--u)));
+  animation: cloud-drift 420s linear infinite;
+  will-change: transform;
+}
+
+.scene__clouds--high {
+  --cloud-h: calc(290 * var(--u));
+  --cloud-tile: calc(var(--cloud-h) * 3600 / 520);
+  bottom: calc(150 * var(--u));
+  background-image: url("../../assets/img/hero/sky-clouds-high.webp");
+  -webkit-mask-image: none;
+  mask-image: none;
+  animation-duration: 300s;
+}
+
+@keyframes cloud-drift {
+  to {
+    transform: translateX(-25%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene__clouds,
+  .nearby__clouds {
+    animation: none;
+  }
+}
+
+/* Light concrete: starts at the haze colour on the horizon and greys gradually
+   towards the camera. */
+.scene__ground {
+  position: absolute;
+  top: var(--horizon-y);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(to bottom,
+    #e3ecf4 0,
+    #dae2e9 calc(10 * var(--u)),
+    #d0d7dd calc(30 * var(--u)),
+    #c6ccd2 calc(70 * var(--u)),
+    #bdc3c9 calc(160 * var(--u)),
+    #b6bcc2 calc(300 * var(--u)));
+}
+
+/* Horizon haze over the sky, clouds and ground (but under the car): densest on the
+   horizon line, so the cloud bases and the far concrete melt into the same pale air
+   and there is no hard edge between them. */
+.scene__haze {
+  position: absolute;
+  top: calc(var(--horizon-y) - 64 * var(--u));
+  right: 0;
+  left: 0;
+  height: calc(124 * var(--u)); /* 64 units above the horizon, 60 below */
+  background: linear-gradient(to bottom,
+    rgb(229 238 246 / 0) 0,
+    rgb(229 238 246 / 0.28) calc(34 * var(--u)),
+    rgb(229 238 246 / 0.7) calc(54 * var(--u)),
+    rgb(229 238 246 / 0.9) calc(64 * var(--u)),
+    rgb(229 238 246 / 0.55) calc(76 * var(--u)),
+    rgb(229 238 246 / 0.16) calc(98 * var(--u)),
+    rgb(229 238 246 / 0) calc(124 * var(--u)));
+  pointer-events: none;
+}
+
+/* Fine dither over sky and ground so the gradients do not band. */
+.scene__grain {
+  position: absolute;
+  top: var(--sky-top);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: url("../../assets/img/hero/grain.webp") repeat 0 0 / 128px 128px;
+  pointer-events: none;
+}
+
+/* The floor fades into the page at the bottom of the scene (under the car). */
+.scene::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 2;
+  height: 24%;
+  background: linear-gradient(to bottom, rgb(245 248 251 / 0), var(--color-bg));
+  pointer-events: none;
+}
+
+.scene__world {
+  position: absolute;
+  left: calc(var(--car-x) - 405.81 * var(--u));
+  top: calc(var(--car-y) - 491.51 * var(--u));
+  width: calc(736 * var(--u));
+  height: calc(736 * var(--u));
+}
+
+@supports not (height: 1svh) {
+  .scene {
+    --u: min(calc(46vw / 569), calc(38vh / 254), 1.7px);
+  }
+}
+
+/* Concrete detail and markings share the canvas: x -320..1056, y -240..900 (photo units). */
+.scene__concrete,
+.scene__markings {
+  position: absolute;
+  left: calc(100% * -320 / 736);
+  top: calc(100% * -240 / 736);
+  width: calc(100% * 1376 / 736);
+  height: calc(100% * 1140 / 736);
+  max-width: none;
+  user-select: none;
+}
+
+.scene__concrete {
+  z-index: 0;
+}
+
+.scene__markings {
+  z-index: 1;
+}
+
+/* ---------- Car ---------- */
+/* Box = the car sprite (x 113, y 277, 569 x 254 photo units). The transform origin
+   is the car's centre on the ground, so scaling reads as moving in depth. */
+.car {
+  position: absolute;
+  z-index: 3;
+  left: calc(100% * 113 / 736);
+  top: calc(100% * 277 / 736);
+  width: calc(100% * 569 / 736);
+  height: calc(100% * 254 / 736);
+  transform-origin: 51.461% 84.453%;
+}
+
+.car.is-departed {
+  visibility: hidden;
+}
+
+.car__reflection,
+.car__shadow,
+.car__body {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Mirror image of the car about its tyre-contact line (y' = 574.73 - y - 0.3268x
+   in sprite units), fading out with distance from the car: a faint sheen on the
+   sealed concrete. */
+.car__reflection {
+  max-width: none;
+  opacity: 0.14;
+  transform-origin: 0 0;
+  transform: translateY(226.272%) matrix(1, -0.326848, 0, -1, 0, 0);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, rgb(0 0 0 / 0.4) 20%, transparent 46%);
+  mask-image: linear-gradient(to top, #000 0%, rgb(0 0 0 / 0.4) 20%, transparent 46%);
+  filter: blur(1.6px);
+}
+
+.car__shadow {
+  overflow: visible;
+}
+
+/* The body pitches slightly about the rear tyre when the car pulls away. */
+.car__body {
+  transform-origin: 88.576% 80.709%;
+}
+
+.car__image {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+
+/* Headlight glow, switched on just before the car moves. */
+.car__headlight {
+  position: absolute;
+  aspect-ratio: 2.4;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(240 248 255 / 0.95), rgb(185 222 255 / 0.4) 46%, rgb(160 205 255 / 0) 100%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+
+.car__headlight--near {
+  left: 31.1%;
+  top: 52.4%;
+  width: 19%;
+}
+
+.car__headlight--far {
+  left: 3.6%;
+  top: 50.2%;
+  width: 8%;
+}
+
+/* ---------- How it works ---------- */
+/* At least one screen tall so the CTA can scroll it to the top; content centred. */
+.how {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: clamp(var(--space-7), 8svh, var(--space-8)) var(--gutter);
+  /* The glow behind the phone may spread past the screen edge on phones. */
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+.how__inner {
+  width: 100%;
+  max-width: var(--page-max);
+  margin-inline: auto;
+}
+
+/* Phone on the left, copy on the right (copy comes first in the DOM so it is read first). */
+.how__intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: var(--space-7) var(--space-8);
+}
+
+.how__copy {
+  grid-area: 1 / 2;
+  text-align: center;
+}
+
+.how__visual {
+  grid-area: 1 / 1;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  justify-content: center;
+}
+
+/* Soft sky-blue glow behind the phone, echoing the hero sky. */
+.how__visual::before {
+  content: "";
+  position: absolute;
+  inset: -6% -10% 0;
+  z-index: -1;
+  background:
+    radial-gradient(42% 48% at 50% 42%, rgb(var(--color-accent-rgb) / 0.1), rgb(var(--color-accent-rgb) / 0)),
+    radial-gradient(50% 50% at 50% 46%, rgb(132 183 226 / 0.45), rgb(132 183 226 / 0));
+  pointer-events: none;
+}
+
+/* ---------- Phone mock-up (CSS only) ---------- */
+/* Sizes inside the phone are in em, so the whole device scales with --phone-w.
+   Like the reference, only the top of the phone shows; it fades out below. A dark
+   handset with the app's light theme on screen. */
+.phone {
+  --phone-w: clamp(220px, min(21vw, 32svh), 280px);
+  flex: none; /* never squeeze the frame: its contents are sized from --phone-w */
+  width: var(--phone-w);
+  aspect-ratio: 9 / 14;
+  padding: 0.6em 0.6em 0;
+  border: 1px solid rgb(var(--color-text-rgb) / 0.3);
+  border-bottom: 0;
+  border-radius: 2.6em 2.6em 0 0;
+  background: linear-gradient(165deg, #3a4656, #161d27 55%);
+  box-shadow: inset 0 0 0 0.22em #0b1017;
+  font-size: calc(var(--phone-w) * 0.0593); /* 16px at 270px wide */
+  line-height: 1.25;
+  -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 80%, transparent 100%);
+}
+
+.phone__screen {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 2.05em 2.05em 0 0;
+  background: #f3f7fb;
+  color: var(--color-text);
+}
+
+.phone__island {
+  position: absolute;
+  top: 0.55em;
+  left: 50%;
+  width: 5.2em;
+  height: 1.45em;
+  border-radius: var(--radius-pill);
+  background: #000;
+  translate: -50% 0;
+}
+
+.phone__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 3.25em; /* clears the camera island */
+  padding: 0 1.45em 0 1.75em;
+  font-size: 0.68em;
+  font-weight: 600;
+}
+
+.phone__status-icons {
+  width: 3.1em;
+  height: auto;
+}
+
+.phone__appbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.55em 1.05em 0.7em;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.phone__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  font-size: 0.82em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.phone__brand svg {
+  width: 1.35em;
+  height: 1.35em;
+}
+
+.phone__menu {
+  width: 1.1em;
+  height: auto;
+  color: var(--color-text-muted);
+}
+
+.phone__map {
+  position: relative;
+  flex: none;
+  height: 4.6em;
+  background: #e2ecf5;
+}
+
+.phone__map svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* "You are here" dot with a soft blue halo. */
+.phone__pin {
+  position: absolute;
+  top: 52%;
+  left: 47%;
+  width: 0.7em;
+  height: 0.7em;
+  border: 0.14em solid #fff;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 0.5em rgb(var(--color-accent-rgb) / 0.16), 0 0.1em 0.5em rgb(var(--color-accent-rgb) / 0.4);
+  translate: -50% -50%;
+}
+
+.phone__sheet {
+  display: grid;
+  flex: 1; /* runs on below the fold of the cropped phone */
+  align-content: start;
+  gap: 0.6em;
+  padding: 1.05em 1.05em 0;
+  border-radius: 1.1em 1.1em 0 0;
+  margin-top: -0.6em;
+  background: #fff;
+  box-shadow: 0 -0.3em 1.2em rgb(var(--color-text-rgb) / 0.1);
+}
+
+.phone__question {
+  margin-bottom: 0.25em;
+  font-size: 1.02em;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* The NOW / LATER buttons: the accent blue with white text (the spec's lime, in this palette). */
+.phone__choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 3.75em;
+  border-radius: 0.75em;
+  background: linear-gradient(180deg, #1a6fc4, var(--color-accent));
+  box-shadow: 0 0.35em 1.1em rgb(var(--color-accent-rgb) / 0.25);
+  color: var(--color-on-accent);
+}
+
+.phone__choice strong {
+  font-size: 1.12em;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+
+.phone__choice small {
+  margin-top: 0.15em;
+  font-size: 0.64em;
+  font-weight: 500;
+}
+
+/* ---------- Steps: Discover → Settle ---------- */
+/* Flex rather than grid so an unfilled last row stays centred. */
+.steps {
+  --steps-per-row: 7;
+  --steps-gap: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--steps-gap);
+  margin: clamp(var(--space-7), 7svh, var(--space-8)) 0 0;
+  padding: 0; /* base.css resets ul only */
+  list-style: none;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex: 0 0 calc((100% - (var(--steps-per-row) - 1) * var(--steps-gap)) / var(--steps-per-row));
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid rgb(var(--color-text-rgb) / 0.07);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.step__icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgb(var(--color-accent-rgb) / 0.2);
+  border-radius: 50%;
+  background: rgb(var(--color-accent-rgb) / 0.07);
+  color: var(--color-accent);
+}
+
+.step__icon svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.step__number {
+  position: absolute;
+  top: var(--space-5);
+  right: var(--space-5);
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+/* Icon on top, title and text lower down, as in the reference; titles line up
+   across a row because they sit a fixed distance below the icon. */
+.step__title {
+  margin-top: var(--space-7);
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.step__text {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+@media (max-width: 1239px) {
+  .steps {
+    --steps-per-row: 4;
+  }
+}
+
+.section-title {
+  margin-top: var(--space-5);
+  font-size: clamp(1.75rem, 1.2rem + 2.2vw, 2.75rem);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+
+.section-lead {
+  max-width: 52ch;
+  margin: var(--space-5) auto 0;
+  color: var(--color-text-muted);
+  font-weight: 300;
+  line-height: 1.7;
+}
+
+/* ---------- Phones and portrait tablets: text on top, scene below ---------- */
+@media (max-width: 699px), (max-width: 1023px) and (orientation: portrait) {
+  .hero {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hero__inner {
+    width: 100%;
+    padding-top: calc(var(--header-height) + clamp(24px, 6svh, 56px));
+    padding-bottom: 0;
+  }
+
+  .scene {
+    position: relative;
+    inset: auto;
+    flex: none;
+    width: 100%;
+    margin-top: auto;
+    aspect-ratio: 4 / 3;
+    /* Clip sideways only: the car drives out to the left, and the sky reaches up
+       above the scene behind the text. The hero clips the rest. */
+    overflow: hidden;
+    overflow: clip visible;
+
+    --u: min(calc(90vw / 569), 1.15px);
+    /* Centre the car's silhouette (its anchor sits 8.3 units right of centre). */
+    --car-x: calc(50% + 8.3 * var(--u));
+    --car-y: 60%;
+    /* The sky continues up behind the text (the hero clips it at the top). */
+    --sky-top: -100vh;
+  }
+
+  /* The text sits above the scene here, so the pale wash runs top-down and clears
+     just above the scene (which starts 100vh below the sky's top). */
+  .scene__sky::after {
+    background: linear-gradient(to bottom, rgb(245 249 252 / 0.86), rgb(245 249 252 / 0.78) calc(100vh - 150px), rgb(245 249 252 / 0) calc(100vh + 30px));
+  }
+
+  .scene::after {
+    height: 22%;
+  }
+}
+
+/* ---------- How it works on phones: copy, phone, then steps two per row ---------- */
+@media (max-width: 699px) {
+  .how {
+    padding-block: var(--space-7);
+  }
+
+  .how__intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+
+  .how__copy,
+  .how__visual {
+    grid-area: auto;
+  }
+
+  .phone {
+    --phone-w: min(68vw, 260px);
+  }
+
+  .steps {
+    --steps-per-row: 2;
+    --steps-gap: var(--space-3);
+  }
+
+  .step {
+    padding: var(--space-4);
+  }
+
+  .step__number {
+    top: var(--space-4);
+    right: var(--space-4);
+  }
+
+  .step__title {
+    margin-top: var(--space-6);
+  }
+}
+
+/* ---------- City strip (decorative): Mumbai line art, pins, the blue car ---------- */
+/* The drawing is 1440 x 300 and stands on y = 268. Its height follows the width up
+   to 1440px (20.8333vw = 300/1440); on phones a minimum height keeps it legible and
+   the sides are cropped (preserveAspectRatio slice) so the car stays centred. */
+.city {
+  --city-h: clamp(130px, 20.8333vw, 300px);
+  position: relative;
+  height: var(--city-h);
+  border-bottom: 1px solid var(--color-line);
+}
+
+/* Ground line under the skyline, running the full page width. */
+.city::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--city-h) * 32 / 300);
+  left: 0;
+  height: 1px;
+  background: rgb(var(--color-text-rgb) / 0.2);
+}
+
+.city__art {
+  position: relative;
+  display: block;
+  width: min(100%, 1440px);
+  height: 100%;
+  margin-inline: auto;
+  /* Fade the drawing out at its sides so it never ends on a hard edge. */
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 5%, #000 95%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 5%, #000 95%, transparent);
+}
+
+.city__pin {
+  fill: #fff;
+  stroke: rgb(var(--color-text-rgb) / 0.3);
+  stroke-width: 1;
+  color: rgb(var(--color-text-rgb) / 0.7);
+}
+
+.city__pin--active {
+  fill: var(--color-accent);
+  stroke: none;
+  color: var(--color-on-accent);
+}
+
+/* ---------- The spaces: five kinds of space, each a link to filtered search ---------- */
+/* An open row as in the reference's "The Fleet": no cards, the drawings stand on the
+   page with a centred label under each. Flex, so a short last row stays centred. */
+.spaces {
+  padding: clamp(var(--space-7), 9svh, var(--space-9)) var(--gutter);
+  text-align: center;
+}
+
+.spaces__inner {
+  max-width: var(--page-max);
+  margin-inline: auto;
+}
+
+.spaces__title {
+  margin-top: 0; /* no small label above this title */
+}
+
+.spaces__defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.spaces__list {
+  --spaces-per-row: 5;
+  --spaces-gap: var(--space-5);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-6) var(--spaces-gap);
+  margin-top: clamp(var(--space-6), 6svh, var(--space-7));
+}
+
+.spaces__list > li {
+  flex: 0 0 calc((100% - (var(--spaces-per-row) - 1) * var(--spaces-gap)) / var(--spaces-per-row));
+  min-width: 0;
+}
+
+.space {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2);
+  border-radius: var(--radius-card);
+}
+
+.space__art {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  overflow: visible;
+}
+
+/* Line weights follow the city strip; strokes keep their width at any size. */
+.space__art :is(.l-main, .l-detail, .l-faint, .l-accent) {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.space__art :is(.l-main, .l-detail, .l-faint, .l-accent) * {
+  vector-effect: non-scaling-stroke;
+}
+
+.space__art .l-main {
+  stroke: rgb(var(--color-text-rgb) / 0.5);
+  stroke-width: 1.4;
+}
+
+.space__art .l-detail {
+  stroke: rgb(var(--color-text-rgb) / 0.28);
+  stroke-width: 1.1;
+}
+
+.space__art .l-faint {
+  stroke: rgb(var(--color-text-rgb) / 0.15);
+  stroke-width: 1;
+}
+
+.space__art .l-accent {
+  stroke: var(--color-accent);
+  stroke-width: 1.6;
+}
+
+.space__pool {
+  fill: url(#space-car-pool);
+}
+
+.space__label {
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-decoration: underline 1.5px transparent;
+  text-underline-offset: 5px;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    text-decoration-color var(--duration-fast) var(--ease-standard);
+}
+
+.space:hover .space__label {
+  color: var(--color-accent);
+  text-decoration-color: currentColor;
+}
+
+@media (max-width: 899px) {
+  .spaces__list {
+    --spaces-per-row: 3;
+  }
+}
+
+@media (max-width: 699px) {
+  .spaces__list {
+    --spaces-per-row: 2;
+    --spaces-gap: var(--space-4);
+  }
+}
+
+/* ---------- Find-nearby band: deep-blue sky, one search box ---------- */
+/* The blue is sampled from the owner's sky photos (their deepest parts); the cloud
+   banks are the hero's (scripts/hero/build_sky_assets.py), standing on the band's
+   bottom edge and fading into the page below it. */
+.nearby {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(var(--space-8), 12svh, 120px) var(--gutter) clamp(120px, 20svh, 200px);
+  background: linear-gradient(to bottom, #0a2b5c, #12417b 45%, #23609f);
+  color: #fff;
+  text-align: center;
+}
+
+.nearby__sky {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+
+/* Same seamless-tile drift as the hero's clouds. */
+.nearby__clouds {
+  --cloud-h: clamp(170px, 20vw, 270px);
+  --cloud-tile: calc(var(--cloud-h) * 3200 / 640);
+  position: absolute;
+  bottom: calc(var(--cloud-h) * -0.08);
+  left: 0;
+  width: calc(4 * var(--cloud-tile));
+  height: var(--cloud-h);
+  background: url("../../assets/img/hero/sky-clouds-horizon.webp") repeat-x 0 0 / var(--cloud-tile) 100%;
+  animation: cloud-drift 480s linear infinite;
+  will-change: transform;
+}
+
+/* Over the clouds: a soft darkening behind the text and form, so white text and the
+   outlined button stay readable when a cloud passes, and a fade into the page at the
+   bottom edge. */
+.nearby__sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(46% 42% at 50% 42%, rgb(8 33 70 / 0.6), rgb(8 33 70 / 0)),
+    linear-gradient(to top, var(--color-bg) 0, rgb(245 248 251 / 0) 22%);
+}
+
+.nearby__inner {
+  max-width: 640px;
+  margin-inline: auto;
+}
+
+.nearby__title {
+  font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.5rem);
+  font-weight: 300;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+
+.nearby__lead {
+  margin-top: var(--space-3);
+  color: rgb(255 255 255 / 0.88);
+  font-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+}
+
+.nearby__form {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: clamp(var(--space-5), 4svh, var(--space-6));
+}
+
+.nearby__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 400px;
+  height: 52px;
+  padding: 0 var(--space-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(4 18 40 / 0.25);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.nearby__input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+/* The page's blue focus ring would vanish on this blue band: white here. */
+.nearby :focus-visible {
+  outline-color: #fff;
+}
+
+/* Outlined white button (spec): fills white on hover. */
+.outline-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 52px;
+  padding: 0 var(--space-6);
+  border: 1.5px solid rgb(255 255 255 / 0.9);
+  border-radius: var(--radius-pill);
+  background: rgb(255 255 255 / 0.06);
+  color: #fff;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.outline-button:hover {
+  background: #fff;
+  color: var(--color-text);
+}
+
+.outline-button:active {
+  transform: scale(0.98);
+}
+
+@media (max-width: 479px) {
+  .nearby__form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .nearby__input {
+    max-width: none;
+  }
+}

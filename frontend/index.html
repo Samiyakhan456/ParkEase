@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ParkEase: book a guaranteed parking spot in seconds</title>
+  <meta name="description" content="ParkEase finds you a guaranteed parking spot near you, when you need it. Book, pay online and enter with a secure QR code.">
+  <meta name="theme-color" content="#f5f8fb">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="preload" as="image" href="assets/img/hero/car-blue.webp" type="image/webp" fetchpriority="high">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/pages/landing.css">
+
+  <script type="module" src="js/pages/landing.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="brand" href="./">
+        <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect x="1.5" y="1.5" width="29" height="29" rx="8" fill="none" stroke="currentColor" stroke-width="2.2"/>
+          <path d="M12 23.5V8.5h5.6a4.6 4.6 0 0 1 0 9.2H12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="brand__name">ParkEase</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Main">
+        <ul class="site-nav__list">
+          <li><a class="site-nav__link" href="search.html">Find parking</a></li>
+          <li><a class="site-nav__link" href="host/dashboard.html">Host a space</a></li>
+          <li><a class="site-nav__link" href="#how-it-works">How it works</a></li>
+        </ul>
+      </nav>
+
+      <div class="site-header__actions">
+        <a class="icon-button" href="search.html" aria-label="Search for parking">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="m15.5 15.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </a>
+        <a class="pill-button" href="login.html">Log in</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero__inner">
+        <h1 class="hero__title" id="hero-title">
+          <span class="hero__title-line">Book a guaranteed</span>
+          <span class="hero__title-line">parking spot</span>
+          <span class="hero__title-line">in seconds</span>
+        </h1>
+        <p class="hero__subtitle">Near you, when you need it</p>
+        <div class="hero__actions">
+          <!-- Works as a plain in-page link without JavaScript; landing.js adds the car departure. -->
+          <a class="cta" href="#how-it-works" data-hero-cta>
+            <span>Let’s get started</span>
+            <svg class="cta__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M4 12h15m-5.5-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+        </div>
+      </div>
+
+      <!-- Parking scene: the car from CAR BACKGROUND.jpg on light concrete under a daytime
+           sky; the drifting clouds are cut from the photos in sky/ (assets from scripts/hero/). -->
+      <div class="scene" role="img" aria-label="A blue sedan parked in a marked parking bay under a blue sky with clouds" data-scene>
+        <div class="scene__sky">
+          <div class="scene__clouds"></div>
+          <div class="scene__clouds scene__clouds--high"></div>
+        </div>
+        <div class="scene__ground"></div>
+        <div class="scene__haze"></div>
+        <div class="scene__grain"></div>
+        <div class="scene__world">
+          <img class="scene__concrete" src="assets/img/hero/concrete.webp" alt="" width="688" height="570" decoding="async">
+          <img class="scene__markings" src="assets/img/hero/bay-markings.svg" alt="" width="1376" height="1140" decoding="async">
+
+          <div class="car" data-car>
+            <img class="car__reflection" src="assets/img/hero/car-blue.webp" alt="" width="1138" height="508" decoding="async">
+            <svg class="car__shadow" viewBox="0 0 569 254" aria-hidden="true" focusable="false">
+              <defs>
+                <filter id="car-shadow-soft" x="-20%" y="-50%" width="140%" height="200%">
+                  <feGaussianBlur stdDeviation="9"/>
+                </filter>
+                <filter id="car-shadow-contact" x="-50%" y="-200%" width="200%" height="500%">
+                  <feGaussianBlur stdDeviation="3"/>
+                </filter>
+              </defs>
+              <polygon filter="url(#car-shadow-soft)" fill="rgb(16 24 36 / 0.55)"
+                points="13,201 97,221 217,235 267,243 357,228 504,203 563,173 555,160 447,168 307,175 187,183 87,189 27,191"/>
+              <g filter="url(#car-shadow-contact)" fill="rgb(6 10 16 / 0.85)">
+                <ellipse cx="247" cy="246" rx="44" ry="6.5" transform="rotate(-9.3 247 246)"/>
+                <ellipse cx="504" cy="204" rx="34" ry="5.5" transform="rotate(-9.3 504 204)"/>
+                <ellipse cx="84" cy="223" rx="26" ry="4.5" transform="rotate(-9.3 84 223)"/>
+              </g>
+            </svg>
+            <div class="car__body" data-car-body>
+              <img class="car__image" src="assets/img/hero/car-blue.webp" alt="" width="1138" height="508" fetchpriority="high" decoding="async">
+              <span class="car__headlight car__headlight--near" data-headlight></span>
+              <span class="car__headlight car__headlight--far" data-headlight></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- How it works (spec §15.3 item 4). The hero CTA lands on #how-title. -->
+    <section class="how" id="how-it-works" aria-labelledby="how-title">
+      <div class="how__inner">
+        <div class="how__intro">
+          <div class="how__copy">
+            <p class="section-label">How it works</p>
+            <h2 class="section-title" id="how-title" tabindex="-1" data-section-heading>Park easily</h2>
+            <p class="section-lead">Book a guaranteed spot for right now, or schedule one for later by picking a date and time. Find a space on the map, pay online and drive in with a secure QR code.</p>
+          </div>
+
+          <!-- CSS-drawn phone; an illustration, so assistive tech gets one description. -->
+          <div class="how__visual">
+            <div class="phone" role="img" aria-label="The ParkEase app on a phone, asking when you need parking: now or later">
+              <div class="phone__screen">
+                <span class="phone__island"></span>
+                <div class="phone__status">
+                  <span>9:41</span>
+                  <svg class="phone__status-icons" viewBox="0 0 34 12" aria-hidden="true" focusable="false">
+                    <g fill="currentColor">
+                      <rect x="0" y="8" width="2.2" height="3" rx=".6"/>
+                      <rect x="3.4" y="6" width="2.2" height="5" rx=".6"/>
+                      <rect x="6.8" y="3.5" width="2.2" height="7.5" rx=".6"/>
+                      <rect x="23.6" y="3.6" width="7.4" height="4.8" rx="1"/>
+                    </g>
+                    <path d="M12.6 5.4a5.6 5.6 0 0 1 7.6 0M14.2 7.4a3.2 3.2 0 0 1 4.4 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                    <rect x="22" y="2" width="10.6" height="8" rx="2.2" fill="none" stroke="currentColor" stroke-width="1"/>
+                  </svg>
+                </div>
+                <div class="phone__appbar">
+                  <span class="phone__brand">
+                    <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+                      <rect x="1.5" y="1.5" width="29" height="29" rx="8" fill="none" stroke="currentColor" stroke-width="2.4"/>
+                      <path d="M12 23.5V8.5h5.6a4.6 4.6 0 0 1 0 9.2H12" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    ParkEase
+                  </span>
+                  <svg class="phone__menu" viewBox="0 0 20 14" aria-hidden="true" focusable="false">
+                    <path d="M1 1h18M1 7h18M7 13h12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <div class="phone__map">
+                  <svg viewBox="0 0 100 40" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+                    <g fill="none" stroke-linecap="round">
+                      <path d="M-4 9 104 5M-4 38 104 33M10-4 15 44M54-4 57 44" stroke="rgb(12 35 64 / 0.06)" stroke-width=".8"/>
+                      <path d="M28-4 36 44M74-4C70 14 79 26 72 44" stroke="#fff" stroke-width="2.2"/>
+                      <path d="M-4 27C22 19 46 31 104 15" stroke="rgb(11 92 173 / 0.4)" stroke-width="2.4"/>
+                    </g>
+                  </svg>
+                  <span class="phone__pin"></span>
+                </div>
+                <div class="phone__sheet">
+                  <p class="phone__question">When do you need parking?</p>
+                  <span class="phone__choice"><strong>Now</strong><small>As soon as possible</small></span>
+                  <span class="phone__choice"><strong>Later</strong><small>Pick a date and time</small></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- The journey really is a sequence, so it is an ordered list. -->
+        <ol class="steps" role="list" aria-label="How ParkEase works, step by step">
+          <li class="step">
+            <span class="step__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.4"/></svg>
+            </span>
+            <span class="step__number" aria-hidden="true">01</span>
+            <h3 class="step__title">Discover</h3>
+            <p class="step__text">Find open spaces near you on the map.</p>
+          </li>
+          <li class="step">
+            <span class="step__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4m7-4v4m-6.3 7.3 1.9 1.9 3.7-3.9"/></svg>
+            </span>
+            <span class="step__number" aria-hidden="true">02</span>
+            <h3 class="step__title">Book</h3>
+            <p class="step__text">Choose now or later and reserve your spot.</p>
+          </li>
+          <li class="step">
+            <span class="step__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="6" width="18" height="12.5" rx="2.5"/><path d="M3 10.5h18M7 15h3.5"/></svg>
+            </span>
+            <span class="step__number" aria-hidden="true">03</span>
+            <h3 class="step__title">Pay</h3>
+            <p class="step__text">Pay online and your spot is guaranteed.</p>
+          </li>
+          <li class="step">
+            <span class="step__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2.5v2.5H14zm3.5 3.5H20V20h-2.5zM14 20h1m5-6v1"/></svg>
+            </span>
+            <span class="step__number" aria-hidden="true">04</span>
+            <h3 class="step__title">Enter</h3>
+            <p class="step__text">Show your QR code at the entrance to drive in.</p>
+          </li>
+          <li class="step">
+            <span class="step__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M10 16.5v-9h3.2a2.7 2.7 0 0 1 0 5.4H10"/></svg>
+            </span>
+            <span class="step__number" aria-hidden="true">05</span>
+            <h3 class="step__title">Park</h3>
+            <p class="step__text">Your space is held for the time you booked.</p>
+          </li>
+          <li class="step">
+            <span class="step__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M10 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H10m4-12 4 4-4 4m4-4H9"/></svg>
+            </span>
+            <span class="step__number" aria-hidden="true">06</span>
+            <h3 class="step__title">Exit</h3>
+            <p class="step__text">Show the same QR code on your way out.</p>
+          </li>
+          <li class="step">
+            <span class="step__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M6.5 3.5h11v17l-2.75-1.75L12 20.5l-2.75-1.75L6.5 20.5z"/><path d="M9.5 8h5m-5 3.5h5M9.5 15h3"/></svg>
+            </span>
+            <span class="step__number" aria-hidden="true">07</span>
+            <h3 class="step__title">Settle</h3>
+            <p class="step__text">Any extra time is calculated and charged automatically.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- City strip (spec §15.3 item 5), purely decorative: Mumbai line art with map
+         pins, and the hero's blue car parked under the big blue pin. Frame 1440 x 300;
+         the skyline stands on y = 268 (that base line is drawn in CSS). -->
+    <div class="city" aria-hidden="true">
+      <svg class="city__art" viewBox="0 0 1440 300" preserveAspectRatio="xMidYMax slice" focusable="false">
+        <defs>
+          <g id="city-pin">
+            <!-- Tip at (0, 0); body and outline come from the <use>, the car glyph from its colour. -->
+            <path d="M0 0C-4-12-21-24-21-38A21 21 0 1 1 21-38C21-24 4-12 0 0Z" vector-effect="non-scaling-stroke"/>
+            <g transform="translate(-12 -50)" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 15.5V12l1.6-4.4a2 2 0 0 1 1.9-1.4h7a2 2 0 0 1 1.9 1.4L19 12v3.5M5 12h14M9.5 15.5h5"/>
+              <circle cx="7.6" cy="16" r="1.6"/>
+              <circle cx="16.4" cy="16" r="1.6"/>
+            </g>
+          </g>
+          <radialGradient id="city-pin-glow">
+            <stop offset="0" stop-color="rgb(11 92 173)" stop-opacity="0.16"/>
+            <stop offset="1" stop-color="rgb(11 92 173)" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="city-car-pool">
+            <stop offset="0" stop-color="rgb(12 35 64)" stop-opacity="0.14"/>
+            <stop offset="1" stop-color="rgb(12 35 64)" stop-opacity="0"/>
+          </radialGradient>
+          <filter id="city-car-contact" x="-50%" y="-200%" width="200%" height="500%">
+            <feGaussianBlur stdDeviation="3"/>
+          </filter>
+        </defs>
+
+        <image href="assets/img/landing/mumbai-skyline.svg" width="1440" height="300"/>
+
+        <g class="city__pin">
+          <use href="#city-pin" transform="translate(300 176) scale(0.6)"/>
+          <use href="#city-pin" transform="translate(550 128) scale(0.6)"/>
+          <use href="#city-pin" transform="translate(1040 126) scale(0.6)"/>
+          <use href="#city-pin" transform="translate(1182 170) scale(0.6)"/>
+          <use href="#city-pin" transform="translate(1366 118) scale(0.6)"/>
+        </g>
+
+        <!-- The blue car, in the hero's sprite units (569 x 254) scaled to 35%. -->
+        <ellipse cx="778" cy="284" rx="150" ry="18" fill="url(#city-car-pool)"/>
+        <svg x="678.4" y="201.5" width="199.15" height="88.9" viewBox="0 0 569 254" overflow="visible">
+          <g filter="url(#city-car-contact)" fill="rgb(6 10 16 / 0.7)">
+            <ellipse cx="247" cy="246" rx="44" ry="6.5" transform="rotate(-9.3 247 246)"/>
+            <ellipse cx="504" cy="204" rx="34" ry="5.5" transform="rotate(-9.3 504 204)"/>
+            <ellipse cx="84" cy="223" rx="26" ry="4.5" transform="rotate(-9.3 84 223)"/>
+          </g>
+          <image href="assets/img/hero/car-blue.webp" width="569" height="254"/>
+        </svg>
+
+        <circle cx="783" cy="154" r="44" fill="url(#city-pin-glow)"/>
+        <g class="city__pin city__pin--active">
+          <use href="#city-pin" transform="translate(783 193)"/>
+        </g>
+      </svg>
+    </div>
+
+    <!-- The spaces (spec §15.3 item 6, the reference's "The Fleet"): each kind of space
+         drawn as line art in the city strip's style, with the hero's blue car parked in it.
+         Each links to the search page with the matching filter. -->
+    <section class="spaces" id="spaces" aria-labelledby="spaces-title">
+      <div class="spaces__inner">
+        <h2 class="section-title spaces__title" id="spaces-title">The spaces</h2>
+        <p class="section-lead">Pick the kind of space that matches your needs and budget</p>
+
+        <!-- Shared by the drawings below. -->
+        <svg class="spaces__defs" width="0" height="0" aria-hidden="true" focusable="false">
+          <defs>
+            <radialGradient id="space-car-pool">
+              <stop offset="0" stop-color="rgb(12 35 64)" stop-opacity="0.16"/>
+              <stop offset="1" stop-color="rgb(12 35 64)" stop-opacity="0"/>
+            </radialGradient>
+            <filter id="space-car-contact" x="-50%" y="-200%" width="200%" height="500%">
+              <feGaussianBlur stdDeviation="5"/>
+            </filter>
+          </defs>
+        </svg>
+
+        <ul class="spaces__list" role="list">
+          <li>
+            <a class="space" href="search.html?parking_type=OPEN">
+              <svg class="space__art" viewBox="0 0 240 160" aria-hidden="true" focusable="false">
+              <g class="l-faint">
+                <path d="M96 138V114M96 114c-8 0-12-6-10-12 1-5 5-8 10-8s9 3 10 8c2 6-2 12-10 12Z"/>
+                <path d="M150 138V104h44v34M150 116h44M160 104v-8h24v8"/>
+              </g>
+              <g class="l-detail">
+                <path d="M26 46h34a7 7 0 0 0 0-14 9 9 0 0 0-16-5 7 7 0 0 0-11 5 7 7 0 0 0-7 14Z"/>
+                <path d="M54 138l-10 14M194 138l10 14M24 152h196"/>
+              </g>
+              <g class="l-main">
+                <path d="M8 138h224M34 138V80M216 138V56M216 56h-12M199 56h9l-1.6 4h-5.8Z"/>
+              </g>
+              <g class="l-accent">
+                <rect x="23" y="58" width="22" height="22" rx="5"/>
+                <path d="M31 75V63h4.4a3.4 3.4 0 0 1 0 6.8H31"/>
+              </g>
+              <ellipse class="space__pool" cx="126" cy="140" rx="64" ry="7"/>
+              <svg x="64" y="87" width="118" height="52.67" viewBox="0 0 569 254" overflow="visible">
+                <g filter="url(#space-car-contact)" fill="rgb(6 10 16 / 0.7)">
+                  <ellipse cx="247" cy="246" rx="44" ry="6.5" transform="rotate(-9.3 247 246)"/>
+                  <ellipse cx="504" cy="204" rx="34" ry="5.5" transform="rotate(-9.3 504 204)"/>
+                  <ellipse cx="84" cy="223" rx="26" ry="4.5" transform="rotate(-9.3 84 223)"/>
+                </g>
+                <image href="assets/img/hero/car-blue.webp" width="569" height="254"/>
+              </svg>
+              </svg>
+              <span class="space__label"><span class="visually-hidden">Find </span>Open<span class="visually-hidden"> parking</span></span>
+            </a>
+          </li>
+          <li>
+            <a class="space" href="search.html?parking_type=COVERED">
+              <svg class="space__art" viewBox="0 0 240 160" aria-hidden="true" focusable="false">
+              <g class="l-faint">
+                <path d="M58 132V62M206 132V62M40 132h182"/>
+              </g>
+              <g class="l-detail">
+                <path d="M76 50l-8 10M108 50l-8 10M140 50l-8 10M172 50l-8 10M204 50l-8 10"/>
+                <path d="M54 138l-10 14M194 138l10 14M24 152h196"/>
+              </g>
+              <g class="l-main">
+                <path d="M8 138h224M30 60h184l12-10H42ZM30 60v4h184v-4M44 138V64M200 138V64"/>
+              </g>
+              <g class="l-accent">
+                <path d="M84 69h10M128 69h10M172 69h10"/>
+              </g>
+              <ellipse class="space__pool" cx="126" cy="140" rx="64" ry="7"/>
+              <svg x="64" y="87" width="118" height="52.67" viewBox="0 0 569 254" overflow="visible">
+                <g filter="url(#space-car-contact)" fill="rgb(6 10 16 / 0.7)">
+                  <ellipse cx="247" cy="246" rx="44" ry="6.5" transform="rotate(-9.3 247 246)"/>
+                  <ellipse cx="504" cy="204" rx="34" ry="5.5" transform="rotate(-9.3 504 204)"/>
+                  <ellipse cx="84" cy="223" rx="26" ry="4.5" transform="rotate(-9.3 84 223)"/>
+                </g>
+                <image href="assets/img/hero/car-blue.webp" width="569" height="254"/>
+              </svg>
+              </svg>
+              <span class="space__label"><span class="visually-hidden">Find </span>Covered<span class="visually-hidden"> parking</span></span>
+            </a>
+          </li>
+          <li>
+            <a class="space" href="search.html?parking_type=UNDERGROUND">
+              <svg class="space__art" viewBox="0 0 240 160" aria-hidden="true" focusable="false">
+              <g class="l-faint">
+                <path d="M150 46V20h28v26M156 28h16M156 36h16M184 46V30h22v16M212 46V36h16v10M118 46V30M118 30c-6 0-9-4-7-9 1-3 4-5 7-5s6 2 7 5c2 5-1 9-7 9Z"/>
+                <path d="M126 58v80M208 58v80"/>
+              </g>
+              <g class="l-detail">
+                <path d="M8 58l57.4 80"/>
+              </g>
+              <g class="l-main">
+                <path d="M8 46h12M60 46h172M60 58h172M60 46v12M20 46l66 92h146"/>
+              </g>
+              <g class="l-accent">
+                <rect x="64" y="62" width="15" height="15" rx="3"/>
+                <path d="M71.5 65.5v8M68.5 71l3 3 3-3M136 63h10M178 63h10M216 63h10"/>
+              </g>
+              <ellipse class="space__pool" cx="162" cy="140" rx="64" ry="7"/>
+              <svg x="100" y="87" width="118" height="52.67" viewBox="0 0 569 254" overflow="visible">
+                <g filter="url(#space-car-contact)" fill="rgb(6 10 16 / 0.7)">
+                  <ellipse cx="247" cy="246" rx="44" ry="6.5" transform="rotate(-9.3 247 246)"/>
+                  <ellipse cx="504" cy="204" rx="34" ry="5.5" transform="rotate(-9.3 504 204)"/>
+                  <ellipse cx="84" cy="223" rx="26" ry="4.5" transform="rotate(-9.3 84 223)"/>
+                </g>
+                <image href="assets/img/hero/car-blue.webp" width="569" height="254"/>
+              </svg>
+              </svg>
+              <span class="space__label"><span class="visually-hidden">Find </span>Underground<span class="visually-hidden"> parking</span></span>
+            </a>
+          </li>
+          <li>
+            <a class="space" href="search.html?features=EV_CHARGING">
+              <svg class="space__art" viewBox="0 0 240 160" aria-hidden="true" focusable="false">
+              <g class="l-faint">
+                <path d="M210 138V100a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v38"/>
+              </g>
+              <g class="l-detail">
+                <rect x="45" y="78" width="12" height="9" rx="1.5"/>
+                <path d="M76 138l-10 14M210 138l8 14M24 152h196"/>
+              </g>
+              <g class="l-main">
+                <path d="M8 138h224M34 138h34"/>
+                <rect x="38" y="70" width="26" height="68" rx="5"/>
+              </g>
+              <g class="l-accent">
+                <path d="M53 93l-6 10h5l-3 8 9-12h-5l3-6Z"/>
+                <path d="M64 108c16 0 12 16 28 13"/>
+              </g>
+              <ellipse class="space__pool" cx="148" cy="140" rx="64" ry="7"/>
+              <svg x="86" y="87" width="118" height="52.67" viewBox="0 0 569 254" overflow="visible">
+                <g filter="url(#space-car-contact)" fill="rgb(6 10 16 / 0.7)">
+                  <ellipse cx="247" cy="246" rx="44" ry="6.5" transform="rotate(-9.3 247 246)"/>
+                  <ellipse cx="504" cy="204" rx="34" ry="5.5" transform="rotate(-9.3 504 204)"/>
+                  <ellipse cx="84" cy="223" rx="26" ry="4.5" transform="rotate(-9.3 84 223)"/>
+                </g>
+                <image href="assets/img/hero/car-blue.webp" width="569" height="254"/>
+              </svg>
+              </svg>
+              <span class="space__label"><span class="visually-hidden">Find parking with </span>EV charging</span>
+            </a>
+          </li>
+          <li>
+            <a class="space" href="search.html?features=GATED_ACCESS">
+              <svg class="space__art" viewBox="0 0 240 160" aria-hidden="true" focusable="false">
+              <g class="l-faint">
+                <path d="M84 92h148M84 100h148M88 92V138M97 92V138M106 92V138M115 92V138M124 92V138M133 92V138M142 92V138M151 92V138M160 92V138M169 92V138M178 92V138M187 92V138M196 92V138M205 92V138M214 92V138M223 92V138M232 92V138"/>
+              </g>
+              <g class="l-detail">
+                <rect x="18" y="88" width="22" height="14" rx="2"/>
+                <path d="M24 138v-24h10v24"/>
+              </g>
+              <g class="l-main">
+                <path d="M8 138h224M12 138V78h34v60M8 78h42l-4-6H12Z"/>
+                <rect x="56" y="104" width="8" height="34" rx="2"/>
+                <path d="M62 108l44-58.7"/>
+              </g>
+              <g class="l-accent">
+                <path d="M69.2 98.4L74.0 92.0M78.8 85.6L83.6 79.2M88.4 72.8L93.2 66.4M98.0 60.0L102.8 53.6"/>
+              </g>
+              <ellipse class="space__pool" cx="168" cy="140" rx="64" ry="7"/>
+              <svg x="106" y="87" width="118" height="52.67" viewBox="0 0 569 254" overflow="visible">
+                <g filter="url(#space-car-contact)" fill="rgb(6 10 16 / 0.7)">
+                  <ellipse cx="247" cy="246" rx="44" ry="6.5" transform="rotate(-9.3 247 246)"/>
+                  <ellipse cx="504" cy="204" rx="34" ry="5.5" transform="rotate(-9.3 504 204)"/>
+                  <ellipse cx="84" cy="223" rx="26" ry="4.5" transform="rotate(-9.3 84 223)"/>
+                </g>
+                <image href="assets/img/hero/car-blue.webp" width="569" height="254"/>
+              </svg>
+              </svg>
+              <span class="space__label"><span class="visually-hidden">Find </span>Gated<span class="visually-hidden"> parking</span></span>
+            </a>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Find-nearby band (spec §15.3 item 7). In place of the spec's night-street photo:
+         the deep blue of the owner's sky photos, with the hero's cloud banks drifting along
+         the bottom. A plain GET form: it opens the search page with ?q=. -->
+    <section class="nearby" id="find-nearby" aria-labelledby="nearby-title">
+      <div class="nearby__sky" aria-hidden="true">
+        <div class="nearby__clouds"></div>
+      </div>
+      <div class="nearby__inner">
+        <h2 class="nearby__title" id="nearby-title">Find your nearest parking</h2>
+        <p class="nearby__lead">Safe, signed-in, pay-before-you-park</p>
+        <form class="nearby__form" action="search.html" method="get" role="search" aria-labelledby="nearby-title">
+          <label class="visually-hidden" for="nearby-q">Pincode or landmark</label>
+          <input class="nearby__input" id="nearby-q" name="q" type="search" placeholder="Enter pincode or landmark" enterkeyhint="search" required>
+          <button class="outline-button" type="submit">Submit</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer (spec §15.3 item 8): one centred link row split by thin pipes, then the
+       copyright line. No social icons until there are real accounts to link to. The
+       pages behind the links are not built yet. -->
+  <footer class="site-footer">
+    <nav aria-label="Footer">
+      <ul class="site-footer__links" role="list">
+        <li><a class="site-footer__link" href="about.html">About us</a></li>
+        <li><a class="site-footer__link" href="faq.html">FAQs</a></li>
+        <li><a class="site-footer__link" href="host/dashboard.html">Host a space</a></li>
+        <li><a class="site-footer__link" href="contact.html">Contact us</a></li>
+        <li><a class="site-footer__link" href="terms.html">Terms and conditions</a></li>
+        <li><a class="site-footer__link" href="privacy.html">Privacy policy</a></li>
+        <li><a class="site-footer__link" href="fees.html">Fees and penalties</a></li>
+      </ul>
+    </nav>
+    <p class="site-footer__copy">&copy; 2026 ParkEase. All rights reserved.</p>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Local configuration and secrets
+.env
+.claude/settings.local.json
+
+# macOS
+.DS_Store
+
+# Third-party design references: kept locally for comparison, never committed
+/Brand_ Careem*.jpg
+/Screenshot 2026-12-10 at 6.32.58*PM.png
+/18+ Inspiring Driveway Pergola Ideas.jpg

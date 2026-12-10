@@ -1,0 +1,69 @@
+/*
+ * ParkEase design tokens.
+ * Light theme built around the owner's sky photos (ParkEase/sky/*.jpg): navy text
+ * and the photos' deep sky blue as the accent. The car is from "CAR BACKGROUND.jpg".
+ * Contrast ratios are against --color-bg unless stated.
+ */
+:root {
+  /* Surfaces */
+  --color-bg: #f5f8fb;              /* page background */
+  --color-surface: #ffffff;         /* cards and panels */
+
+  /* Text */
+  --color-text: #0c2340;            /* navy, 14.8:1 */
+  --color-text-rgb: 12 35 64;
+  --color-text-muted: #475b73;      /* 6.5:1; not on the open sky (use --color-text there) */
+  --color-headline-top: #0c2340;
+  --color-headline-bottom: #1f4f86; /* 6.7:1 on the hero's pale wash */
+
+  /* Accent: deep sky blue from the photos */
+  --color-accent: #0b5cad;          /* 6.7:1 with white text */
+  --color-accent-rgb: 11 92 173;
+  --color-accent-strong: #094a8c;   /* hover and pressed */
+  --color-on-accent: #ffffff;
+  --color-line: rgb(12 35 64 / 0.12);
+
+  /* Elevation */
+  --shadow-card: 0 1px 2px rgb(12 35 64 / 0.05), 0 10px 28px rgb(12 35 64 / 0.07);
+
+  /* Type */
+  --font-sans: "Exo 2", "Helvetica Neue", Arial, sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+
+  /* Spacing scale: 4 8 12 16 24 32 48 72 96 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+  --space-9: 96px;
+
+  /* Layout */
+  --page-max: 1360px;
+  --gutter: clamp(20px, 5vw, 72px);
+  --header-height: 88px;
+
+  /* Shape */
+  --radius-pill: 999px;
+  --radius-card: 10px;
+  --radius-panel: 16px;             /* step cards */
+
+  /* Focus */
+  --focus-width: 3px;
+  --focus-offset: 3px;
+
+  /* Motion */
+  --duration-fast: 150ms;
+  --ease-standard: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (max-width: 899px) {
+  :root {
+    --header-height: 68px;
+  }
+}
