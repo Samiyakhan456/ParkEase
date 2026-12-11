@@ -33,6 +33,8 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 | Scanner key for a listing's gate (printed once) | `make create-scanner listing=<id> [gate="Main gate"] [name="Guard phone"]` |
 | Seed data (20 hosts, 10,000 listings; idempotent) | `make seed` (stack running) |
 | Search latency benchmark | `SEARCH_REQUESTS_PER_MINUTE=100000 make up`, `make seed`, then `make bench` |
+| Load test (50 users, 70/20/10; writes test drivers, scanners, bookings) | as for the benchmark, then `make loadtest` (pass the same `API_PORT`) |
+| Prometheus (scrapes api and worker) | `docker compose --profile observability up -d prometheus`, http://127.0.0.1:9090 |
 | Worker in the foreground | `make worker` |
 
 Tests need `make services` running (db, redis, mailpit). They use the database
@@ -103,7 +105,7 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
 | G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Done (approved) |
 | G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Done (approved) |
 | G7 | Penalties, notifications, scheduled jobs | Done (approved) |
-| G8a | Reviews, earnings/payouts, disputes, risk, admin API, metrics summary; rating, problem report, listing reviews and host earnings screens | Done (awaiting approval) |
-| G8b | Redis features, observability, Redis-degradation tests, load test | Not started |
+| G8a | Reviews, earnings/payouts, disputes, risk, admin API, metrics summary; rating, problem report, listing reviews and host earnings screens | Done (approved) |
+| G8b | Redis features, observability, Redis-degradation tests, load test | Done (awaiting approval) |
 | G9 | Frontend polish, accessibility, demo seed, README diagrams, traceability complete | Not started |
 | G10 | Optional AI track | Not started |

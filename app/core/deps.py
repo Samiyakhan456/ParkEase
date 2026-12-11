@@ -19,6 +19,8 @@ from app.core.auth import Capability, Principal, read_access_token, unauthentica
 from app.core.config import Settings
 from app.core.crypto import FieldCipher
 from app.core.errors import AppError
+from app.core.idempotency import IdempotencyCache
+from app.core.locks import Locks
 from app.core.messaging import Messenger
 from app.core.rate_limit import RateLimiter
 from app.core.storage import FileStorage
@@ -54,6 +56,14 @@ def get_rate_limiter(request: Request) -> RateLimiter:
     return cast(RateLimiter, request.app.state.rate_limiter)
 
 
+def get_locks(request: Request) -> Locks:
+    return cast(Locks, request.app.state.locks)
+
+
+def get_idempotency_cache(request: Request) -> IdempotencyCache:
+    return cast(IdempotencyCache, request.app.state.idempotency_cache)
+
+
 def get_messenger(request: Request) -> Messenger:
     return cast(Messenger, request.app.state.messenger)
 
@@ -76,6 +86,8 @@ SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 MetaDep = Annotated[RequestMeta, Depends(get_request_meta)]
 RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
+LocksDep = Annotated[Locks, Depends(get_locks)]
+IdempotencyCacheDep = Annotated[IdempotencyCache, Depends(get_idempotency_cache)]
 MessengerDep = Annotated[Messenger, Depends(get_messenger)]
 FieldCipherDep = Annotated[FieldCipher, Depends(get_field_cipher)]
 PublicStorageDep = Annotated[FileStorage, Depends(get_public_storage)]

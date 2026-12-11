@@ -82,6 +82,8 @@ services:
       SMTP_HOST: mailpit
       # Links in notification emails and SMS (Gate 7).
       PUBLIC_BASE_URL: http://localhost:${API_PORT:-8000}
+      # The worker's /metrics, for Prometheus on this network (the port is not published).
+      WORKER_METRICS_HOST: 0.0.0.0
     command: python -m app.worker
     volumes:
       - ./app:/srv/app
@@ -102,6 +104,7 @@ services:
       - "127.0.0.1:9090:9090"
     depends_on:
       - api
+      - worker
 
 volumes:
   pgdata:

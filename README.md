@@ -6,15 +6,17 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 8a of 9** (reviews and ratings, disputes, host earnings and weekly payouts,
-the host's weekly digest, risk rules with an admin review queue, the admin API for users,
-bookings, payments, configuration, the audit log and the success metrics; on screen: rating a
-stay and reporting a problem on My bookings, reviews on the listing page, and the host's
-earnings page) on top of late fees and notifications (Gate 7), QR entry passes and the gate
-scanner (Gate 6), payments through a mock provider (Gate 5), bookings and availability (Gate
-4), map search and seed data (Gate 3), hosts and listings (Gate 2), accounts and roles (Gate
-1), the scaffold and the landing page. Redis features, observability and the load test come
-next (Gate 8b); the admin pages are Gate 9. See `CLAUDE.md` for the gate checklist and
+Status: **Gate 8b of 9** (the Redis keys of spec 13: spot and entry locks, a fast refusal of
+revoked and used passes, a fast path for idempotent retries, and hot zones for admins; spec
+16.4 metrics for bookings, overstays, Redis, database queries, the outbox and worker jobs,
+with the worker serving its own metrics to Prometheus and one request id carried from the API
+through the worker; Redis-degradation tests; a 50-user load test; and, by the owner's choice,
+payouts for cancelled and no-show bookings) on top of reviews, disputes, earnings and payouts,
+risk rules and the admin API (Gate 8a), late fees and notifications (Gate 7), QR entry passes
+and the gate scanner (Gate 6), payments through a mock provider (Gate 5), bookings and
+availability (Gate 4), map search and seed data (Gate 3), hosts and listings (Gate 2),
+accounts and roles (Gate 1), the scaffold and the landing page. The admin pages and frontend
+polish are Gate 9. See `CLAUDE.md` for the gate checklist and
 `ParkEase_Technical_Specification.md` for the full specification.
 
 ## Stack
@@ -77,7 +79,13 @@ make check       # lint, format check, mypy, module boundaries, tests with cover
 make down        # stop (data volumes are kept)
 ```
 
-`make help` lists every target. Optional Prometheus: `docker compose --profile observability up -d`.
+`make help` lists every target. Optional Prometheus (scrapes the API and the worker, D77):
+`docker compose --profile observability up -d prometheus`, then http://127.0.0.1:9090 (run it
+with the same variables as `make up`, such as `API_PORT`, or Compose recreates the API with
+the defaults).
+Load test (spec 16.1, D79): `SEARCH_REQUESTS_PER_MINUTE=100000 API_PORT=8001 make up`,
+`make seed`, then `API_PORT=8001 make loadtest` (it adds 50 test drivers, scanners and
+about 900 bookings to the stack's database).
 
 ## API so far (`/api/v1`, try it at `/docs`)
 
@@ -149,6 +157,7 @@ make down        # stop (data volumes are kept)
 | `GET`/`PUT /admin/config` | Platform settings (spec 7.3) with their defaults; changes are checked and audited per key |
 | `GET /admin/audit-logs` | The audit log (action, entity, actor, time) |
 | `GET /admin/metrics/summary?from&to` | The spec 20.3 success metrics for a period, as counts and rates |
+| `GET /admin/metrics/hotzones?limit` | The most searched areas of the last hour (Redis; empty with `available: false` while Redis is off, D76) |
 
 Access tokens last 15 minutes, refresh tokens 7 days. Every request re-checks the account, so a
 suspension takes effect at once. Roles follow the spec's permission matrix (section 3.2), held
@@ -257,17 +266,19 @@ metrics of spec 20.3 for any period of up to a year (D72, D73).
 ## Layout
 
 ```
-app/core/        shared infrastructure: config, logging, errors, request context, db, redis,
-                 metrics, clock, auth (roles, tokens), deps (the permission layer), audit,
-                 outbox, rate limiting, messaging (email/SMS), field encryption, file
-                 storage, upload checks, request body limits, idempotency keys,
-                 platform_config, analytics events, periodic jobs
+app/core/        shared infrastructure: config, logging, errors, request context, db (with
+                 query timing), redis (timed client, guard), locks, after-commit hooks,
+                 metrics and the worker's metrics server, clock, auth (roles, tokens), deps
+                 (the permission layer), audit, outbox, rate limiting, messaging
+                 (email/SMS), field encryption, file storage, upload checks, request body
+                 limits, idempotency keys (with their Redis copy), platform_config,
+                 analytics events, periodic jobs
 app/modules/     domain modules, added gate by gate (boundaries enforced by import-linter)
   identity/      accounts, roles, phone codes, sessions, password reset, suspension
   host/          host profiles, verification documents, admin verification
   listing/       listings, photos, moderation; takes listings offline when a host is suspended
   geo/           search (radius, map area, time window), the search cache, place lookup,
-                 search events
+                 search events, hot zones
   availability/  opening hours, blocked periods, the AVAIL-R5 conflict check
   booking/       quotes, pricing, the booking algorithm, the state machine, cancellation,
                  reservation expiry
@@ -276,7 +287,7 @@ app/modules/     domain modules, added gate by gate (boundaries enforced by impo
                  fees
   access/        QR passes (tokens, segno images), gates, scanner devices, the scan
                  endpoint, entry logs, revocation, overrides, the gate controller interface,
-                 the create-scanner command
+                 the create-scanner command, the Redis copy of finished passes
   notification/  in-app, email, SMS and push (stub) notifications: created from events and
                  scheduled jobs, texts, sending with retries, the read API, the weekly digest
   review/        reviews, ratings, reports and moderation
@@ -287,8 +298,9 @@ app/modules/     domain modules, added gate by gate (boundaries enforced by impo
 app/main.py      FastAPI app factory; serves frontend/ at /
 app/worker.py    worker process: outbox dispatcher and periodic jobs (reservation expiry,
                  refunds, payment reconciliation, late fees, sending notifications,
-                 starting soon, overstay, expired idempotency keys, weekly and
-                 unfinished payouts, the weekly digest, old risk signals)
+                 starting soon, overstay, no-shows, expired idempotency keys, weekly and
+                 unfinished payouts, the weekly digest, old risk signals) and its own
+                 /metrics
 alembic/         migrations
 frontend/        static site: landing, search, listing, log in, register, checkout, My
                  bookings and Notifications pages, the host's earnings page (host/), and
@@ -296,16 +308,16 @@ frontend/        static site: landing, search, listing, log in, register, checko
 tests/           unit/, integration/, architecture/
 docs/            DECISIONS.md, TRACEABILITY.md
 docker/          PostGIS image, Prometheus config
-scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built the landing
-                 page's hero images
+scripts/         seed.py (make seed), bench_search.py (make bench), load_test.py (make
+                 loadtest); hero/ built the landing page's hero images
 ```
 
 ## Results
 
-| Check | Result (Gate 8a) |
+| Check | Result (Gate 8b) |
 |---|---|
-| Tests | 997 passed, none skipped (Gate 7: 899, Gate 6: 846, Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 730 s with coverage |
-| Coverage (`app/`) | 98% (the new modules: admin 97-100%, reviews 98-100%, disputes 96-100%, earnings 96-100%, risk 94-100% with every rule at 100%; worker and periodic jobs 100%) |
+| Tests | 1,042 passed, none skipped (Gate 8a: 997, Gate 7: 899, Gate 6: 846, Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 885 s with coverage |
+| Coverage (`app/`) | 98% (Gate 8b's new code: after-commit hooks, the worker's metrics server, the outbox and periodic jobs 100%, Redis client 99%, worker 98%, locks 96%, hot zones 93%, the pass copy 91%: the uncovered lines handle Redis failing between two commands of one operation, an unreadable cached pass, and the worker's shutdown, which runs in a subprocess the coverage does not follow) |
 | Reviews (spec 8.11) | only the driver of a completed booking reviews it, once (two racing submissions make one); ratings recomputed with each review, hide and restore; 8 reviews of one listing arriving at the same moment all counted; host rating weighted by review count; first names only in public |
 | Disputes and earnings (spec 8.12, 8.15) | an open dispute holds the host's earnings and keeps them out of payouts; resolving with a refund pays it once and releases the rest; rejecting releases it all; disputes close 7 days after the end; one active per booking (racing openers make one) |
 | Payouts (EARN-R1, R3) | only completed, undisputed bookings; one item per booking; the minimum; a suspended host waits; a refund after a payout is netted from the next; a refused transfer leaves the money available; a payout whose worker died is sent again with the same provider key; four payout runs at once pay once; weekly jobs run once a week whatever the number of workers |
@@ -322,12 +334,16 @@ scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built 
 | Bookings | quotes equal the booked amount; every booking type's billing and limits; month ends; refunds at each cancellation boundary; price and policy snapshots; idempotent retries; capacity and hours changes refused over existing bookings; search with a time window agrees with booking on random data |
 | Geo search | radius and box contents checked point by point; distances against known Mumbai landmarks; every filter, both sorts, paging; live-listing rules for every host and listing state; the spatial indexes used (`EXPLAIN`) |
 | Search cache | cached and uncached searches agree on 250 listings and 40 random searches; listing changes invalidate; works with Redis stopped or failing |
+| Redis features (spec 13, D76) | the spot lock makes same-spot bookings take turns and a booking that waits too long goes ahead (the constraint decides); the entry lock around live passes; revoked and used passes refused from Redis with the same answer and the same entry log as from the database, and a cached pass shown at another parking still reads as not found; idempotent retries answered from Redis with the first answer, a changed body refused there, nothing copied before the commit, after a rollback or for a provisional answer; hot zones counted per area and window and listed for admins |
+| Redis degradation (spec 18 item 10) | one flow (search, booking with a retry and a reused key, a competing booking, entry and exit scans, a revoked pass, `/readyz`, hot zones) gives the same answers with Redis working, switched off, unreachable, dying at each of 5 steps and wiped at each of 9; 30 parallel bookings for a 2-space listing without Redis: exactly 2 created; rate limits hold without Redis and start afresh after a wipe; everything returns when Redis does |
+| Observability (spec 16.4, D77) | booking and overstay counters count committed changes only; Redis commands timed and `parkease_redis_up` refreshed at each scrape and worker sample; database statements timed by kind; outbox lag and per-topic handling time; job durations; the worker serves its own `/metrics` under the API's token rule and keeps running if its port is taken; an API request's id reaches the worker's log lines for its events. Prometheus 3.16 scraped both processes on the running stack |
+| Load test (spec 16.1, D79) | 50 users for 180 s: 13,240 requests, 0 errors; p95 search 28.5 ms, standard API 22.6 ms, scans 27.8 ms (targets 500, 300, 300 ms); see below |
 | Permission matrix (spec 3.2) | all 32 cells tested |
 | State machines | every booking transition (all 49 status pairs, checked against the spec's table), host verification (18 pairs) and listing moderation (12 pairs) tested |
 | Lint, format, mypy strict (`app/` and the scripts), import contracts (3), `alembic check` | all pass |
 | Seed (Gate 3) | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing |
 | Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline. Gate 6: after paying, checkout showed the pass, and its QR image decoded (jsQR and the browser's BarcodeDetector) to exactly the pass token; My bookings listed both bookings and opened and closed the pass dialog by keyboard, focus returning to its button; at 360 px the header fits with the bookings icon. The scanner (1280, 375 and 360 px): a wrong key refused; the camera loop with a test video stream, through BarcodeDetector and through jsQR, granted an entry and did not resend a pass held in view; pasted passes (garbage, forged, entry, exit, a second exit: "already left"); override shown to a driver as "Log in as host", then done as the host with a reason; a revoked key returned the scanner to sign-in; the only console error was the deliberate wrong key's 401. Gate 7 (a driver with seven late exits: fees charged, one failed with a retry time, one waived): the bell's count on every page; the Notifications page newest first with unread rows marked, opening one marks it read and follows its link, "Mark all as read" clears the list and the bell, and Back shows the current state (a stale cached answer was found here and fixed, D65); My bookings shows each fee as charged, still due with the next attempt's time, or waived; at 1280 px and 360 px with no horizontal scroll (the header's Log out pill wrapped at 360 px and was fixed); the console showed two 401 answers from earlier page loads and no other errors. Gate 8a (a driver with five bookings at one listing, its host, payouts and a resolved problem report): My bookings at 1280 px offers "Rate your stay" and "Report a problem" where they apply; both forms refuse empty input, send, redraw the card with its note ("You rated this stay 5 out of 5", the report's state) and move the focus to it; Escape and Cancel close them. The listing page shows the rating, the star bars and the reviews. The host's earnings page shows figures that add up (₹600 paid, −₹58 fee, −₹20 refund, ₹522 earned; ₹270 on hold; ₹162 paid out), reloads when the period changes, and tells a driver "This page is for hosts". All three at 1280 px and 360 px with no horizontal scroll (the earnings table's phone cards ran a booking's title, dates and status together; fixed). Console: 401 answers from earlier page loads and the driver's expected 403 only |
-| `make up` + `make check` from a clean copy (fresh virtualenv and volumes) | pass (Gate 8a): the files to be committed, exported to a new folder, started with fresh volumes; the database migrated to 0012 on start and seeded 10,000 listings (9,556 live). Over HTTP and the real worker: a booking (sent with its search session) paid through the mock gateway; entry and exit granted; the pass shown again refused and flagged `RISK_QR_REPLAY`; the earnings released (₹54 of ₹60); with the minimum set to ₹10 through `PUT /admin/config`, a payout run paid ₹54 in one item; a 5-star review shown on the listing; a problem report resolved with a ₹10 refund, paid by the worker, leaving the host −₹9 for the next payout; "payout processed" and "dispute resolved" emails sent; the metrics summary agreed (conversion 1 of 1, GMV ₹60, QR scans 2 of 3, 1 failed access, refund 1 of 1, dispute 1 of 1); the booking's history and the audit log read back. This check found that `PUT /admin/config` answered with the old value of a key already stored (a later read was right); fixed, and the config test now changes a stored value. No errors, tokens, scanner keys or email addresses in the API or worker logs. The same copy's fresh virtualenv ran `make check`: 997 passed |
+| `make up` + `make check` from a clean copy (fresh virtualenv and volumes) | pass (Gate 8b): the files to be committed, exported to a new folder with `.env` copied from `.env.example`, started with fresh volumes; the database migrated to 0014 on start and seeded 10,000 listings (9,556 live). The load test against it (60 s, then 30 s): 0 errors, p95 search 30.2 ms, standard API 23.3 ms, scans 25.3 ms; no 5xx answers, no tracebacks, and no email addresses, tokens or secrets in the API and worker logs; the worker's log lines for each event carry the request id of the API call behind it. Prometheus scraped the API and the worker (`parkease_redis_up` 1 on both). This check found that a `.env` copied from `.env.example` set `METRICS_TOKEN` to its comment, so Prometheus was refused (D80); fixed, with a test. The same copy's fresh virtualenv ran `make check`: 1,042 passed |
 | CI | workflow written; not yet run on GitHub (no remote) |
 
 **Concurrency** (spec 10, `tests/integration/test_booking_concurrency.py`). 100 drivers book the
@@ -358,8 +374,30 @@ worker with `--reload`):
 | Map area (bbox), some filters | 4.4 / 6.4 / 7.8 ms | 26.5 / 46.3 / 56.7 ms |
 
 Target (spec 16.1): nearby search p95 under 500 ms, other API calls under 300 ms; met with a
-wide margin. With 8 clients the time is mostly queueing in the single development worker. The
-full load test (50 virtual users, bookings and scans) is Gate 8b.
+wide margin. With 8 clients the time is mostly queueing in the single development worker.
+
+**Load test** (Gate 8b, spec 16.1; `make loadtest`, `scripts/load_test.py`, D79). 50 virtual
+users for 180 s, each choosing 70% search, 20% listing detail, 10% booking + payment + entry
+scan, with 0.5-1.5 s between tasks; 10,000 seeded listings. Same MacBook (Apple M4, 10 cores,
+16 GB); the stack in Colima with 4 CPUs and 4 GB, one uvicorn process with `--reload`, one
+worker; the load generator on the same Mac; the search rate limit raised for the run.
+13,240 requests in 181 s (73 per second), **0 errors**; 878 bookings paid and scanned in.
+
+| Group | Requests | p50 | p95 | p99 | Target (p95) |
+|---|---|---|---|---|---|
+| Search (nearby repeated and new, map area) | 6,207 | 13.2 ms | 28.5 ms | 56.1 ms | < 500 ms, met |
+| Standard API (listing, booking, payment intent, booking status, pass) | 5,277 | 6.7 ms | 22.6 ms | 37.9 ms | < 300 ms, met |
+| Entry scan | 878 | 9.8 ms | 27.8 ms | 41.8 ms | < 300 ms, met |
+
+The mock gateway's "pay" (878, p95 25.0 ms) stands in for the provider and is left out of
+"standard API". Prometheus over the run: database statements p95 2.4 ms, Redis commands p95
+0.9 ms, the outbox's oldest due event never waited more than 2 s, 55% of nearby searches
+answered from the cache, every booking and scan got its Redis lock at once. The worker logged
+378 `risk.flagged` warnings, expected: each test driver books many times an hour. The first
+run found a real fault: 28 of 870 `booking.created` events failed once in the risk module
+before their retry succeeded, because the risk flag upsert could not match its partial index
+once PostgreSQL planned it generically; the dispute and payout upserts had the same flaw. All
+three were fixed (D78) and the run above, made after the fix, had no failed event.
 
 ## Known limitations
 
@@ -377,16 +415,21 @@ full load test (50 virtual users, bookings and scans) is Gate 8b.
 - There is no host page for gates and scanner devices yet: use the API or
   `make create-scanner` (D58). The barrier controller is an interface with a no-op
   implementation; the guard opens the barrier by hand.
-- The Redis fast-reject key for passes (spec 13, `qr:{id}`) is not built (Gate 8, "Redis
-  features"); scans read PostgreSQL only, which also means they work with Redis stopped.
 - The scanner's camera needs a secure address (https, or localhost on the same machine); on
   plain http from another device, type or paste the pass instead. The camera was checked with
   a test video stream in the in-app browser (Chromium), not with a real phone camera.
 - A bad webhook signature is counted in Prometheus but raises no risk flag: there is no user
   to flag (D71).
 - Payouts use a mock payout provider only (no real bank transfer).
-- A cancelled booking's kept share and a no-show booking's earnings are never paid out: the
-  spec pays only completed bookings (D74, a question for the owner).
+- Departing from EARN-R1 by the owner's choice, a cancelled booking's kept share and a
+  no-show's earnings are paid out (D75). A booking checked in and never checked out still
+  holds its earnings until the guard's manual exit completes it.
+- Hot-zone counts are approximate (the oldest of the hour's twelve buckets counts whole) and
+  live only in Redis: a Redis wipe or restart loses them, and so does a wipe of the rate-limit
+  buckets, which then start afresh (D76).
+- The load test ran against the development server (one uvicorn process with `--reload`) on
+  a laptop, with the load generator on the same machine; it measures the code, not a
+  production deployment (D79).
 - Reviews can be reported through the API only; the button comes with the admin pages (Gate
   9). Admins use the API for disputes, payouts, risk flags and configuration until then.
 - The access token is kept in the browser's localStorage so tabs share it; the refresh token

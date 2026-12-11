@@ -8,7 +8,15 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.core.auth import Capability, Principal
-from app.core.deps import AdminDep, MetaDep, RateLimiterDep, SessionDep, SettingsDep, require
+from app.core.deps import (
+    AdminDep,
+    IdempotencyCacheDep,
+    MetaDep,
+    RateLimiterDep,
+    SessionDep,
+    SettingsDep,
+    require,
+)
 from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.core.rate_limit import Rule
@@ -141,10 +149,11 @@ def admin_refund(
     session: SessionDep,
     provider: ProviderDep,
     meta: MetaDep,
+    idempotency_cache: IdempotencyCacheDep,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     result = service.admin_refund(
-        session, principal, provider, payment_id, data, idempotency_key, meta
+        session, principal, provider, payment_id, data, idempotency_key, meta, idempotency_cache
     )
     headers = {"Idempotent-Replayed": "true"} if result.replayed else None
     return JSONResponse(result.body, status_code=result.status_code, headers=headers)

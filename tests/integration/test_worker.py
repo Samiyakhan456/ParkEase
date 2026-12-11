@@ -89,6 +89,8 @@ def test_bookings_reach_the_access_payment_and_notification_modules_QR_F1() -> N
         assert registry.handlers_for(topic), topic  # NOTIF-R1: notifications come from events
     # A settled dispute pays its refund and releases the held earnings (D67).
     assert len(registry.handlers_for("dispute.resolved")) == 2
+    # A no-show's earnings are released (D75).
+    assert registry.handlers_for("booking.no_show")
 
 
 def test_risk_rules_hear_their_events_RISK_F1() -> None:
@@ -121,6 +123,7 @@ def test_the_worker_schedules_reservation_expiry_BOOK_F10() -> None:
     )
     assert [(job.name, job.interval_seconds) for job in jobs] == [
         ("booking.expire_holds", 12.5),
+        ("booking.mark_no_shows", 50),  # DECISIONS D75
         ("payment.process_refunds", 7),  # spec 11.4
         ("payment.reconcile", 45),  # spec 11.3 step 7
         ("payment.collect_penalties", 20),  # spec 11.5, PEN-R6
@@ -203,6 +206,7 @@ def test_worker_process_exits_cleanly_on_sigterm(database_url: str) -> None:
     env = {
         **os.environ,
         "WORKER_POLL_SECONDS": "0.1",
+        "WORKER_METRICS_PORT": "0",  # test_observability.py covers the worker's /metrics
         "ENV": "test",
         "DATABASE_URL": database_url,
     }
@@ -215,9 +219,16 @@ def test_worker_process_exits_cleanly_on_sigterm(database_url: str) -> None:
         text=True,
     )
     assert process.stdout is not None
-    first_line = process.stdout.readline()
-    assert '"event": "worker.started"' in first_line
-    process.send_signal(signal.SIGTERM)
+    seen: list[str] = []
+    try:
+        for _ in range(5):
+            seen.append(process.stdout.readline())
+            if '"event": "worker.started"' in seen[-1]:
+                break
+        else:
+            raise AssertionError("".join(seen))
+    finally:
+        process.send_signal(signal.SIGTERM)  # never leave a worker running on the test db
     output, _ = process.communicate(timeout=5)
     assert process.returncode == 0
     assert '"event": "worker.stopping"' in output

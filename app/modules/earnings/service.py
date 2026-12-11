@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -29,12 +29,13 @@ from app.core import audit, clock, idempotency, outbox
 from app.core.audit import RequestMeta
 from app.core.auth import Capability, Principal
 from app.core.errors import AppError
+from app.core.idempotency import IdempotencyCache
 from app.core.logging import get_logger
 from app.core.metrics import PAYOUTS
 from app.core.platform_config import load_policies
 from app.modules.booking import service as booking_service
 from app.modules.dispute import service as dispute_service
-from app.modules.earnings.models import IN_FLIGHT, Payout, PayoutItem
+from app.modules.earnings.models import IN_FLIGHT_CONDITION, Payout, PayoutItem
 from app.modules.earnings.providers import PayoutError, PayoutProvider
 from app.modules.earnings.schemas import (
     AdminPayout,
@@ -339,7 +340,8 @@ def claim_payout(session: Session, host_id: uuid.UUID, minimum_paise: int) -> uu
             updated_at=now,
         )
         .on_conflict_do_nothing(
-            index_elements=[Payout.host_id], index_where=Payout.status.in_(IN_FLIGHT)
+            index_elements=[Payout.host_id],
+            index_where=text(IN_FLIGHT_CONDITION),  # literal: see the model
         )
         .returning(Payout.id)
     )
@@ -478,12 +480,16 @@ def admin_process(
     provider: PayoutProvider,
     idempotency_key: str | None,
     meta: RequestMeta,
+    idempotency_cache: IdempotencyCache | None = None,
 ) -> PayoutRun:
     """`POST /admin/payouts/process` (spec 8.12, 14.1: `Idempotency-Key` required): run the
-    payouts now, audited. A retry with the key gets the first run's answer."""
+    payouts now, audited. A retry with the key gets the first run's answer (from Redis when
+    `idempotency_cache` has it, spec 13)."""
     key = idempotency.check_key(idempotency_key)
     scope = f"{PROCESS_SCOPE}:{principal.user_id}"
-    stored = idempotency.begin(session, scope, key, idempotency.fingerprint({}))
+    stored = idempotency.begin(
+        session, scope, key, idempotency.fingerprint({}), cache=idempotency_cache
+    )
     if stored is not None:
         session.rollback()
         return PayoutRun.model_validate(stored.body)
@@ -502,6 +508,6 @@ def admin_process(
     )
     session.commit()
     result = process_payouts(session, provider)
-    idempotency.finish(session, scope, key, 200, result.model_dump())
+    idempotency.finish(session, scope, key, 200, result.model_dump(), cache=idempotency_cache)
     session.commit()
     return result

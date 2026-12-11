@@ -17,10 +17,16 @@ def _settle(session: Session, event: Event) -> None:
 
 
 def _booking_cancelled(session: Session, event: Event) -> None:
-    """Refund what the cancelled booking's policy allows (BOOK-R7, LIST-R4)."""
-    service.refund_cancelled_booking(
-        session, uuid.UUID(event.payload["booking_id"]), int(event.payload.get("refund_paise", 0))
-    )
+    """Refund what the cancelled booking's policy allows (BOOK-R7, LIST-R4); with no refund
+    on its way, the share the host keeps is released at once (DECISIONS D75)."""
+    booking_id = uuid.UUID(event.payload["booking_id"])
+    service.refund_cancelled_booking(session, booking_id, int(event.payload.get("refund_paise", 0)))
+    service.release_due_booking(session, booking_id)
+
+
+def _booking_no_show(session: Session, event: Event) -> None:
+    """A confirmed booking's pass expired unused: the host's earnings are released (D75)."""
+    service.release_due_booking(session, uuid.UUID(event.payload["booking_id"]))
 
 
 def _booking_completed(session: Session, event: Event) -> None:
@@ -46,4 +52,5 @@ def register(registry: HandlerRegistry) -> None:
     registry.register(service.PAYMENT_AUTHORIZED, _settle)
     registry.register(booking_service.BOOKING_CANCELLED, _booking_cancelled)
     registry.register(booking_service.BOOKING_COMPLETED, _booking_completed)
+    registry.register(booking_service.BOOKING_NO_SHOW, _booking_no_show)
     registry.register(dispute_service.DISPUTE_RESOLVED, _dispute_resolved)

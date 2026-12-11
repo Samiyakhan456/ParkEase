@@ -24,6 +24,12 @@ def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(value) for value in values)})"
 
 
+# The partial unique index's condition, as literal SQL. Upserts name the same text as their
+# ON CONFLICT condition: with the values sent as parameters PostgreSQL cannot match the index
+# once it plans the prepared statement generically (DECISIONS D78).
+IN_FLIGHT_CONDITION = _in("status", IN_FLIGHT)
+
+
 class Payout(Base):
     __tablename__ = "payouts"
     __table_args__ = (
@@ -33,7 +39,7 @@ class Payout(Base):
             "payouts_one_in_flight_per_host",
             "host_id",
             unique=True,
-            postgresql_where=text(_in("status", IN_FLIGHT)),
+            postgresql_where=text(IN_FLIGHT_CONDITION),
         ),
         Index("payouts_host_idx", "host_id", text("created_at DESC")),
         Index("payouts_status_idx", "status", "created_at"),

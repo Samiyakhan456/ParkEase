@@ -31,6 +31,7 @@ from app.worker import build_registry
 from tests.factories import (
     bearer,
     create_user,
+    generic_plan_sessions,
     insert_booking,
     insert_host,
     insert_listing,
@@ -504,3 +505,25 @@ def test_admins_review_and_settle_disputes_audited_ADMIN_F7_ADMIN_R1(
     ]
     assert {actor for _, actor, _, _ in audits} == {admin_id}
     assert audits[1][3]["refund_paise"] == 10_000
+
+
+def test_a_second_dispute_is_refused_when_postgres_plans_generically_D78(
+    database_url: str,
+    session_factory: sessionmaker[Session],
+    driver_id: uuid.UUID,
+    host_user_id: uuid.UUID,
+    spot: uuid.UUID,
+) -> None:
+    """Found by the Gate 8b load test: the partial-index upsert must match on a long-lived
+    connection's generic plan too."""
+    start = datetime(2026, 12, 20, 10, tzinfo=UTC)
+    booking_id = insert_booking(session_factory, spot, driver_id, start, start + timedelta(hours=2))
+    request = OpenDisputeRequest(reason=REASON)
+    with generic_plan_sessions(database_url) as sessions:
+        with sessions() as session:
+            host = Principal(user_id=host_user_id, roles=frozenset({Role.HOST}))
+            dispute_service.open_dispute(session, host, booking_id, request)
+        with sessions() as session, pytest.raises(AppError) as refused:
+            driver = Principal(user_id=driver_id, roles=frozenset({Role.DRIVER}))
+            dispute_service.open_dispute(session, driver, booking_id, request)
+    assert refused.value.code == "DISPUTE_ALREADY_OPEN"

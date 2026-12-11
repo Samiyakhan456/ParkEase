@@ -7,15 +7,22 @@ payouts and payment reconciliation (spec 11.3/11.4), late-fee collection (spec 1
 notification sending, the "starting soon" and overstay notices and the weekly host digest
 (spec 8.13), the weekly host payouts and the sending of claimed ones (spec 8.12), and the
 clean-up of expired idempotency keys (spec 13) and of old risk signals (spec 8.14).
+
+It serves its own Prometheus metrics (`WORKER_METRICS_PORT`, spec 16.4) and every
+`SAMPLE_SECONDS` samples the outbox lag and pings Redis (so `parkease_redis_up` stays current
+even when no job needs Redis).
 """
 
 import signal
 import threading
+import time
 from collections.abc import Callable
 from functools import partial
 from types import FrameType
+from wsgiref.simple_server import WSGIServer
 
-from sqlalchemy.orm import Session
+from redis import Redis
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core import idempotency
 from app.core.config import Settings, get_settings
@@ -23,9 +30,10 @@ from app.core.db import make_engine, make_session_factory
 from app.core.jobs import PeriodicJob, weekly
 from app.core.logging import configure_logging, get_logger
 from app.core.messaging import Messenger, make_messenger
-from app.core.outbox import HandlerRegistry, OutboxDispatcher
+from app.core.metrics_server import start_metrics_server
+from app.core.outbox import HandlerRegistry, OutboxDispatcher, measure_lag
 from app.core.platform_config import BOOKING_TIMEZONE
-from app.core.redis import make_redis
+from app.core.redis import make_redis, redis_status
 from app.modules.access import handlers as access_handlers
 from app.modules.booking import handlers as booking_handlers
 from app.modules.booking import service as booking_service
@@ -44,6 +52,8 @@ from app.modules.risk import handlers as risk_handlers
 from app.modules.risk import service as risk_service
 
 log = get_logger("app.worker")
+
+SAMPLE_SECONDS = 5.0
 
 
 def build_registry(
@@ -100,6 +110,11 @@ def build_jobs(
             "booking.expire_holds",
             settings.hold_expiry_interval_seconds,
             booking_service.expire_holds,
+        ),
+        PeriodicJob(
+            "booking.mark_no_shows",  # DECISIONS D75
+            settings.schedule_interval_seconds,
+            booking_service.mark_no_shows,
         ),
         PeriodicJob(
             "payment.process_refunds",
@@ -172,9 +187,14 @@ def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | N
         registry or build_registry(geo_cache, qr_active_kid=settings.qr_active_kid),
         max_attempts=settings.outbox_max_attempts,
     )
+    metrics_server = _serve_metrics(settings)
     log.info("worker.started", env=settings.env, poll_seconds=settings.worker_poll_seconds)
+    next_sample = 0.0
     try:
         while not stop.is_set():
+            if time.monotonic() >= next_sample:
+                next_sample = time.monotonic() + SAMPLE_SECONDS
+                _sample(session_factory, redis_client)
             try:
                 processed = dispatcher.run_batch(should_stop=stop.is_set)
             except Exception:  # the database may be briefly unavailable; keep the worker alive
@@ -185,10 +205,51 @@ def run(settings: Settings, stop: threading.Event, registry: HandlerRegistry | N
             if processed == 0:
                 stop.wait(settings.worker_poll_seconds)
     finally:
+        if metrics_server is not None:
+            metrics_server.shutdown()
+            metrics_server.server_close()
         engine.dispose()
         if redis_client is not None:
             redis_client.close()
         log.info("worker.stopped")
+
+
+def _serve_metrics(settings: Settings) -> WSGIServer | None:
+    """The worker's /metrics, under the API's rule (no token in production: not served). A
+    taken port is logged, and the worker runs on without metrics."""
+    if settings.worker_metrics_port == 0:
+        return None
+    if settings.is_production and not settings.metrics_token:
+        log.warning("worker.metrics_not_served", reason="METRICS_TOKEN is not set")
+        return None
+    try:
+        server = start_metrics_server(
+            settings.worker_metrics_host, settings.worker_metrics_port, settings.metrics_token
+        )
+    except OSError as exc:  # the port is taken: the outbox and jobs matter more than metrics
+        log.error(
+            "worker.metrics_unavailable",
+            host=settings.worker_metrics_host,
+            port=settings.worker_metrics_port,
+            error=type(exc).__name__,
+        )
+        return None
+    log.info(
+        "worker.metrics_serving",
+        host=settings.worker_metrics_host,
+        port=settings.worker_metrics_port,
+    )
+    return server
+
+
+def _sample(session_factory: sessionmaker[Session], redis_client: Redis | None) -> None:
+    """The outbox lag gauges, and a Redis PING for its availability gauge."""
+    redis_status(redis_client)  # never raises; the timed client records the outcome
+    try:
+        with session_factory() as session:
+            measure_lag(session)
+    except Exception:  # a gauge is not worth stopping for
+        log.exception("worker.lag_sample_failed")
 
 
 def main() -> None:

@@ -123,3 +123,17 @@ class PlaceResult(BaseModel):
 
 class PlacePage(BaseModel):
     items: list[PlaceResult]
+
+
+class HotZone(BaseModel):
+    geohash: str = Field(description="Precision-6 geohash cell, about 1.2 km by 0.6 km")
+    lat: float = Field(description="Centre of the cell")
+    lng: float
+    bbox: list[float] = Field(description="[min_lng, min_lat, max_lng, max_lat]")
+    searches: int
+
+
+class HotZoneList(BaseModel):
+    window_seconds: int
+    available: bool = Field(description="False while Redis is off or failing: no counts then")
+    items: list[HotZone]

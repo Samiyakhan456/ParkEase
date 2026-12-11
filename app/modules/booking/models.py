@@ -82,6 +82,11 @@ class Booking(Base):
             "end_time",
             postgresql_where=text("status = 'CHECKED_IN'"),
         ),
+        Index(  # the no-show job (DECISIONS D75)
+            "bookings_confirmed_unmarked_end_idx",
+            "end_time",
+            postgresql_where=text("status = 'CONFIRMED' AND no_show_at IS NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -125,6 +130,8 @@ class Booking(Base):
     late_fee_paise: Mapped[int] = mapped_column(server_default="0", default=0)
     cancel_reason: Mapped[str | None] = mapped_column(Text)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A confirmed booking whose pass expired unused (D75); the status stays CONFIRMED.
+    no_show_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

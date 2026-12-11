@@ -7,7 +7,7 @@ PY := $(VENV)/bin/python
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs services venv migrate makemigrations create-admin create-scanner seed bench test lint format typecheck imports check worker
+.PHONY: help up down logs services venv migrate makemigrations create-admin create-scanner seed bench loadtest test lint format typecheck imports check worker
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-15s %s\n", $$1, $$2}'
@@ -46,6 +46,9 @@ seed: ## Seed ~20 verified hosts and 10,000 listings around SEED_CENTER_LAT/LNG 
 
 bench: ## Search latency; first `SEARCH_REQUESTS_PER_MINUTE=100000 make up` and `make seed`
 	$(PY) scripts/bench_search.py --base-url http://127.0.0.1:$(or $(API_PORT),8000)
+
+loadtest: ## Load test, 50 users (spec 16.1); first `SEARCH_REQUESTS_PER_MINUTE=100000 make up` and `make seed`
+	$(PY) -m scripts.load_test --base-url http://127.0.0.1:$(or $(API_PORT),8000)
 
 test: services ## Run the test suite with coverage
 	$(PY) -m pytest --cov=app --cov-report=term-missing

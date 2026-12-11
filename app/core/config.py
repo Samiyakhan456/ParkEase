@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # When set, GET /metrics requires "Authorization: Bearer <token>". In production without a
     # token, /metrics is not served at all.
     metrics_token: str = ""
+    # The worker serves its own /metrics here (same token rule); port 0 turns it off. Inside
+    # Docker the host is 0.0.0.0 so Prometheus can reach it; the port is not published.
+    worker_metrics_host: str = "127.0.0.1"
+    worker_metrics_port: int = Field(9101, ge=0, le=65_535)
     worker_poll_seconds: float = 2.0
     # How often the worker expires lapsed booking holds (requests ignore them anyway).
     hold_expiry_interval_seconds: float = Field(30.0, gt=0)
@@ -105,6 +109,8 @@ class Settings(BaseSettings):
     search_max_radius_m: int = Field(20_000, ge=50)
     search_max_bbox_degrees: float = Field(1.0, gt=0, le=10)
     nearby_cache_ttl_seconds: int = Field(60, ge=30, le=120)
+    # Hot zones (spec 13, DECISIONS D76): searches per area counted over this window.
+    hot_zone_window_seconds: int = Field(3600, ge=300, le=86_400)
     # Per client IP (DECISIONS D27). Raise it for load tests run from one machine.
     search_requests_per_minute: int = Field(120, ge=1)
     # Where the map opens (GET /api/v1/config/public).

@@ -17,15 +17,18 @@ from app.core.config import Settings, get_settings
 from app.core.crypto import FieldCipher
 from app.core.db import make_engine, make_session_factory
 from app.core.errors import register_error_handlers
+from app.core.idempotency import IdempotencyCache
+from app.core.locks import Locks
 from app.core.logging import configure_logging, get_logger
 from app.core.messaging import make_messenger
 from app.core.public_config import router as public_config_router
 from app.core.rate_limit import RateLimiter
-from app.core.redis import make_redis
+from app.core.redis import RedisGuard, make_redis
 from app.core.request_context import RequestContextMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.storage import LocalStorage
 from app.modules.access.gate_controller import NoopGateController
+from app.modules.access.qr_state import QrStateCache
 from app.modules.access.router import router as access_router
 from app.modules.admin.router import router as admin_router
 from app.modules.availability.router import router as availability_router
@@ -35,6 +38,7 @@ from app.modules.earnings.providers import make_payout_provider
 from app.modules.earnings.router import router as earnings_router
 from app.modules.geo.cache import GeoCache
 from app.modules.geo.geocoding import make_geocoder
+from app.modules.geo.hot_zones import HotZones
 from app.modules.geo.router import router as geo_router
 from app.modules.host.router import router as host_router
 from app.modules.identity import service as identity_service
@@ -84,6 +88,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = make_session_factory(engine)
     app.state.redis = redis_client
+    # The spec 13 keys added in Gate 8b share one guard: after a Redis failure they all take
+    # their database path for 30 seconds instead of waiting on a dead connection each time.
+    redis_guard = RedisGuard(redis_client, name="api")
+    app.state.locks = Locks(redis_guard)
+    app.state.idempotency_cache = IdempotencyCache(redis_guard)
+    app.state.qr_state = QrStateCache(redis_guard)
+    app.state.hot_zones = HotZones(redis_guard, window_seconds=settings.hot_zone_window_seconds)
     app.state.rate_limiter = RateLimiter(redis_client, key_secret=settings.jwt_secret)
     app.state.messenger = make_messenger(settings)
     app.state.field_cipher = FieldCipher.from_settings(settings)

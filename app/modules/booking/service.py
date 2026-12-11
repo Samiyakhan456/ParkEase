@@ -24,6 +24,7 @@ expired is revived if a space is still free, DECISIONS D47) or `fail_from_paymen
 
 import uuid
 from collections.abc import Collection
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -35,10 +36,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import analytics, audit, clock, idempotency, outbox
+from app.core.after_commit import after_commit
 from app.core.audit import RequestMeta
 from app.core.auth import Capability, Principal
 from app.core.errors import AppError
+from app.core.idempotency import IdempotencyCache
+from app.core.locks import Locks
 from app.core.logging import get_logger
+from app.core.metrics import BOOKINGS, OVERSTAYS
 from app.core.platform_config import DEFAULTS, Policies, load_policies
 from app.modules.availability import service as availability_service
 from app.modules.availability.schemas import AvailabilityResponse, ClosedReason, TimeWindow
@@ -77,8 +82,14 @@ BOOKING_CANCELLED = "booking.cancelled"  # carries refund_paise, which the Payme
 BOOKING_CONFIRMED = "booking.confirmed"  # Access issues the QR pass
 BOOKING_CHECKED_IN = "booking.checked_in"  # the driver entered
 BOOKING_COMPLETED = "booking.completed"  # carries late_fee_paise; Payment releases the earnings
+BOOKING_NO_SHOW = "booking.no_show"  # the pass expired unused; Payment releases (D75)
 NEVER_CONFIRMED = frozenset({"PENDING", "FAILED", "EXPIRED"})
 IDEMPOTENCY_SCOPE = "booking.create"
+# booking_lock:{spotId} (spec 13): long enough for a reservation's transaction, short enough
+# that a crashed request frees the spot quickly. After the wait, a request goes ahead without
+# the lock and the exclusion constraint decides, as it always does.
+BOOKING_LOCK_LEASE_SECONDS = 5.0
+BOOKING_LOCK_WAIT_SECONDS = 2.0
 SNAPSHOT_VERSION = 1
 AVAILABILITY_HORIZON = timedelta(days=14)
 MAX_FREE_WINDOWS = 5
@@ -135,6 +146,8 @@ class PaymentTerms:
     payment_id: uuid.UUID | None
     # The host's share of a late fee, as agreed when the booking was made (PEN-R3).
     penalty_host_share_bps: int = DEFAULTS.penalty_host_share_bps
+    # Confirmed, and its pass expired unused (D75): its earnings can be released.
+    no_show: bool = False
 
 
 @dataclass(frozen=True)
@@ -497,6 +510,7 @@ def transition(
         **(event or {}),
     }
     outbox.publish(session, f"booking.{target.lower()}", payload)
+    after_commit(session, BOOKINGS.labels(target.lower()).inc)  # spec 16.4, counted once kept
     if principal is not None:
         audit.record(
             session,
@@ -612,38 +626,57 @@ def create_booking(
     *,
     open_payment: PaymentOpener,
     search_session: str | None = None,
+    locks: Locks | None = None,
+    idempotency_cache: IdempotencyCache | None = None,
 ) -> CreatedBooking:
+    """BOOK-F1: hold a slot. `locks` and `idempotency_cache` are the Redis helpers of spec 13
+    (`booking_lock:{spotId}`, `idempotency:{key}`); without them, or Redis, the outcome is the
+    same: the idempotency table and the exclusion constraint decide."""
     key = idempotency.check_key(idempotency_key)
     scope = f"{IDEMPOTENCY_SCOPE}:{principal.user_id}"
     stored = idempotency.begin(
-        session, scope, key, idempotency.fingerprint(data.model_dump(mode="json"))
+        session,
+        scope,
+        key,
+        idempotency.fingerprint(data.model_dump(mode="json")),
+        cache=idempotency_cache,
     )
     if stored is not None:
         session.rollback()
         return CreatedBooking(stored.status_code, stored.body, replayed=True)
-    try:
-        booking, card = _reserve(session, principal, data, meta, open_payment)
-    except AppError as error:
-        session.rollback()  # nothing was reserved, and the key is released for a retry
-        if error.code == "NO_AVAILABILITY":
-            analytics.record(
-                session,
-                analytics.BOOKING_CONFLICT,
-                user_id=principal.user_id,
-                payload={"listing_id": str(data.listing_id), **error.details},
+    with ExitStack() as held:
+        if locks is not None:  # requests for one spot take turns here, not in PostgreSQL
+            held.enter_context(
+                locks.hold(
+                    f"booking_lock:{data.listing_id}",
+                    lease_seconds=BOOKING_LOCK_LEASE_SECONDS,
+                    wait_seconds=BOOKING_LOCK_WAIT_SECONDS,
+                )
             )
-            session.commit()
-        raise
-    body = _response(booking, card, clock.now()).model_dump(mode="json")
-    idempotency.finish(session, scope, key, 201, body)
-    analytics.record(
-        session,
-        analytics.BOOKING_CREATED,
-        user_id=principal.user_id,
-        session_id=analytics.clean_session_id(search_session),
-        payload={"booking_id": str(booking.id), "listing_id": str(data.listing_id)},
-    )
-    session.commit()
+        try:
+            booking, card = _reserve(session, principal, data, meta, open_payment)
+        except AppError as error:
+            session.rollback()  # nothing was reserved, and the key is released for a retry
+            if error.code == "NO_AVAILABILITY":
+                analytics.record(
+                    session,
+                    analytics.BOOKING_CONFLICT,
+                    user_id=principal.user_id,
+                    payload={"listing_id": str(data.listing_id), **error.details},
+                )
+                session.commit()
+            raise
+        body = _response(booking, card, clock.now()).model_dump(mode="json")
+        idempotency.finish(session, scope, key, 201, body, cache=idempotency_cache)
+        analytics.record(
+            session,
+            analytics.BOOKING_CREATED,
+            user_id=principal.user_id,
+            session_id=analytics.clean_session_id(search_session),
+            payload={"booking_id": str(booking.id), "listing_id": str(data.listing_id)},
+        )
+        session.commit()
+    BOOKINGS.labels("created").inc()
     log.info(
         "booking.created",
         booking_id=str(booking.id),
@@ -955,6 +988,7 @@ def payment_terms(session: Session, booking_id: uuid.UUID) -> PaymentTerms:
         penalty_host_share_bps=int(
             snapshot.get("penalty_host_share_bps", DEFAULTS.penalty_host_share_bps)
         ),
+        no_show=booking.status == "CONFIRMED" and booking.no_show_at is not None,
     )
 
 
@@ -1161,6 +1195,8 @@ def complete(
     booking.checked_out_at = now
     booking.late_minutes = late.late_minutes
     booking.late_fee_paise = late.fee_paise
+    if late.late_minutes > 0:  # spec 16.4: overstays, counted once the exit is committed
+        after_commit(session, OVERSTAYS.inc)
     transition(
         session,
         booking,
@@ -1181,6 +1217,49 @@ def complete(
 
 
 # ---------- reservation expiry (BOOK-F10, AVAIL-R4) ----------
+
+
+def mark_no_shows(session: Session, *, batch: int = 200) -> int:
+    """DECISIONS D75: confirmed bookings whose pass expired unused (the end time plus the
+    booking's own exit allowance) are marked once and announced (`booking.no_show`), so the
+    Payment module can release the host's earnings. The status stays CONFIRMED. Several
+    workers never take the same rows. Runs in the caller's transaction."""
+    now = clock.now()
+    allowance = func.make_interval(
+        0, 0, 0, 0, Booking.pricing_snapshot["exit_allowance_hours"].as_integer()
+    )
+    unused = session.execute(
+        select(Booking)
+        .where(
+            Booking.status == "CONFIRMED",
+            Booking.no_show_at.is_(None),
+            Booking.end_time <= now,  # the partial index; then each booking's own allowance
+            Booking.end_time
+            + func.coalesce(allowance, timedelta(hours=DEFAULTS.exit_allowance_hours))
+            <= now,
+        )
+        .order_by(Booking.end_time, Booking.id)
+        .limit(batch)
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    ).scalars()
+    count = 0
+    for booking in unused:
+        booking.no_show_at = now
+        outbox.publish(
+            session,
+            BOOKING_NO_SHOW,
+            {
+                "booking_id": str(booking.id),
+                "listing_id": str(booking.spot_id),
+                "user_id": str(booking.user_id),
+            },
+        )
+        count += 1
+    if count:
+        after_commit(session, lambda: BOOKINGS.labels("no_show").inc(count))
+        log.info("booking.no_shows_marked", count=count)
+    return count
 
 
 def expire_holds(session: Session, *, batch: int = 500) -> int:

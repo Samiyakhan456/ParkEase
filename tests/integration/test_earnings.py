@@ -21,6 +21,7 @@ from app.core.config import Settings
 from app.core.jobs import JobRun, PeriodicJob, weekly
 from app.core.outbox import OutboxDispatcher
 from app.core.platform_config import PlatformConfigEntry
+from app.modules.booking import service as booking_service
 from app.modules.earnings import service as earnings_service
 from app.modules.earnings.models import Payout, PayoutItem
 from app.modules.earnings.providers import MockPayoutProvider
@@ -28,12 +29,15 @@ from app.modules.host.models import Host
 from app.modules.notification import service as notification_service
 from app.modules.notification.models import Notification
 from app.modules.payment import ledger
+from app.modules.payment import service as payment_service
 from app.modules.payment.models import LedgerEntry, Payment
+from app.modules.payment.providers.base import ProviderError, ProviderRefund
 from app.modules.payment.providers.mock import MockProvider
 from app.worker import build_registry
 from tests.factories import (
     bearer,
     create_user,
+    generic_plan_sessions,
     insert_host,
     insert_listing,
     paid_booking,
@@ -429,6 +433,28 @@ def test_a_payout_whose_worker_died_is_sent_again_with_the_same_key(
     assert list(payouts.transfers) == [f"payout:{payout_id}"]  # one transfer
 
 
+def test_payout_claims_work_when_postgres_plans_them_generically_EARN_R3(
+    client: TestClient,
+    database_url: str,
+    session_factory: sessionmaker[Session],
+    driver: dict[str, str],
+    host_id: uuid.UUID,
+    spot: uuid.UUID,
+    key: str,
+    frozen_clock: datetime,
+) -> None:
+    """A long-running worker's connection prepares its statements and PostgreSQL may plan
+    them generically: the partial-index upsert must still match then (found by the Gate 8b
+    load test). Forced here on the first run."""
+    completed(client, session_factory, driver, spot, key)
+    with generic_plan_sessions(database_url) as sessions:
+        with sessions() as session:
+            assert earnings_service.claim_payout(session, host_id, 1) is not None
+        with sessions() as session:
+            assert earnings_service.claim_payout(session, host_id, 1) is None
+    assert len(all_payouts(session_factory)) == 1
+
+
 def test_payout_runs_at_the_same_time_pay_once(
     client: TestClient,
     session_factory: sessionmaker[Session],
@@ -528,6 +554,194 @@ def test_the_hosts_earnings_report_EARN_F1_F6(
     )
     assert backwards.status_code == 422
     assert client.get(f"{API}/hosts/me/earnings", headers=driver).status_code == 403
+
+
+# ---------- bookings that ended without a stay (DECISIONS D75) ----------
+
+
+def host_share(session_factory: sessionmaker[Session], booking_id: str) -> int:
+    amount = captured(session_factory, booking_id).amount_paise
+    return amount - ledger.commission(amount, 1000)
+
+
+def host_part_of_refund(
+    session_factory: sessionmaker[Session], booking_id: str, refund: int
+) -> int:
+    amount = captured(session_factory, booking_id).amount_paise
+    entries = ledger.refund(
+        amount_paise=amount,
+        commission_bps=1000,
+        refunded_before_paise=0,
+        refund_paise=refund,
+        host_id=uuid.uuid4(),
+        completed=False,
+    )
+    return -sum(entry.amount_paise for entry in entries if entry.account.startswith("HOST_"))
+
+
+def pay_refunds(session_factory: sessionmaker[Session], provider: MockProvider) -> int:
+    with session_factory() as session:
+        return payment_service.process_refunds(session, provider)
+
+
+def mark_no_shows(session_factory: sessionmaker[Session]) -> int:
+    with session_factory() as session:
+        count = booking_service.mark_no_shows(session)
+        session.commit()
+        return count
+
+
+def test_a_cancelled_bookings_kept_share_is_paid_once_its_refund_is_paid_EARN_R1(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    driver: dict[str, str],
+    admin: dict[str, str],
+    host_id: uuid.UUID,
+    spot: uuid.UUID,
+    provider: MockProvider,
+    frozen_clock: datetime,
+) -> None:
+    booking_id, _, _, _ = booked(client, session_factory, driver, spot)  # starts in an hour
+    cancelled = client.post(f"{API}/bookings/{booking_id}/cancel", headers=driver)
+    refund = cancelled.json()["refund_paise"]
+    assert refund == captured(session_factory, booking_id).amount_paise // 2  # 50% this late
+    run_outbox(session_factory)
+    assert balance(session_factory, ledger.host_available(host_id)) == 0  # refund on its way
+
+    assert pay_refunds(session_factory, provider) == 1
+    kept = host_share(session_factory, booking_id) - host_part_of_refund(
+        session_factory, booking_id, refund
+    )
+    assert kept > 0
+    assert balance(session_factory, ledger.host_pending(host_id)) == 0
+    assert balance(session_factory, ledger.host_available(host_id)) == kept
+    run_outbox(session_factory)  # nothing is released twice
+    assert balance(session_factory, ledger.host_available(host_id)) == kept
+
+    assert process(client, admin).json() == {"created": 1, "completed": 1, "failed": 0}
+    (payout,) = all_payouts(session_factory)
+    assert items_of(session_factory, payout.id) == {booking_id: kept}
+
+
+def test_a_cancellation_that_refunds_nothing_releases_the_share_at_once_EARN_R1(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    driver: dict[str, str],
+    host_id: uuid.UUID,
+    spot: uuid.UUID,
+    frozen_clock: datetime,
+) -> None:
+    booking_id, _, start, _ = booked(client, session_factory, driver, spot)
+    clock.freeze(start + timedelta(minutes=10))  # after the start: no refund
+    cancelled = client.post(f"{API}/bookings/{booking_id}/cancel", headers=driver)
+    assert cancelled.json()["refund_paise"] == 0
+    run_outbox(session_factory)
+    assert balance(session_factory, ledger.host_available(host_id)) == host_share(
+        session_factory, booking_id
+    )
+
+
+class RefundsDown(MockProvider):
+    def refund(self, **_: Any) -> ProviderRefund:
+        raise ProviderError("provider down")
+
+
+def test_a_refund_that_fails_for_good_no_longer_holds_the_share(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    driver: dict[str, str],
+    host_id: uuid.UUID,
+    spot: uuid.UUID,
+    provider: MockProvider,
+    frozen_clock: datetime,
+) -> None:
+    booking_id, _, _, _ = booked(client, session_factory, driver, spot)
+    client.post(f"{API}/bookings/{booking_id}/cancel", headers=driver)
+    run_outbox(session_factory)
+    with session_factory() as session:
+        refund = session.scalars(
+            select(Payment).where(
+                Payment.booking_id == uuid.UUID(booking_id), Payment.payment_type == "REFUND"
+            )
+        ).one()
+        refund.retry_count = payment_service.MAX_REFUND_ATTEMPTS  # the last attempt is next
+        session.commit()
+    down = RefundsDown(webhook_secret="unused")
+    assert pay_refunds(session_factory, down) == 0
+    assert balance(session_factory, ledger.host_available(host_id)) == host_share(
+        session_factory, booking_id
+    )  # an admin settles the failed refund; a later one is netted from the next payout
+
+
+def fresh_admin(settings: Settings, session_factory: sessionmaker[Session]) -> dict[str, str]:
+    """An admin token issued now (after the clock moved past the fixtures' tokens)."""
+    return bearer(settings, create_user(session_factory, roles=("ADMIN",)))
+
+
+def test_a_no_show_is_paid_once_its_pass_expires_EARN_R1(
+    client: TestClient,
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    driver: dict[str, str],
+    host_id: uuid.UUID,
+    spot: uuid.UUID,
+    frozen_clock: datetime,
+) -> None:
+    booking_id, _, _, end = booked(client, session_factory, driver, spot)
+    expires = end + timedelta(hours=24)  # the snapshot's exit allowance
+    clock.freeze(expires - timedelta(minutes=1))
+    assert mark_no_shows(session_factory) == 0
+    clock.freeze(expires)
+    assert mark_no_shows(session_factory) == 1
+    assert mark_no_shows(session_factory) == 0  # once
+    run_outbox(session_factory)
+    share = host_share(session_factory, booking_id)
+    assert balance(session_factory, ledger.host_available(host_id)) == share
+    with session_factory() as session:
+        terms = booking_service.payment_terms(session, uuid.UUID(booking_id))
+    assert (terms.status, terms.no_show) == ("CONFIRMED", True)  # no no-show status in the spec
+
+    assert process(client, fresh_admin(settings, session_factory)).json()["completed"] == 1
+    (payout,) = all_payouts(session_factory)
+    assert items_of(session_factory, payout.id) == {booking_id: share}
+
+
+def test_a_disputed_no_show_waits_for_the_dispute_and_its_refund_EARN_R1_R4(
+    client: TestClient,
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    driver: dict[str, str],
+    host_id: uuid.UUID,
+    spot: uuid.UUID,
+    provider: MockProvider,
+    frozen_clock: datetime,
+) -> None:
+    booking_id, _, _, end = booked(client, session_factory, driver, spot)
+    opened = client.post(
+        f"{API}/bookings/{booking_id}/disputes", headers=driver, json={"reason": REASON}
+    )
+    assert opened.status_code == 201, opened.text
+    clock.freeze(end + timedelta(hours=24))
+    assert mark_no_shows(session_factory) == 1
+    run_outbox(session_factory)
+    assert balance(session_factory, ledger.host_available(host_id)) == 0  # held
+
+    settled = client.patch(
+        f"{API}/admin/disputes/{opened.json()['id']}",
+        headers=fresh_admin(settings, session_factory),
+        json={
+            "status": "RESOLVED",
+            "resolution": "Refund for the closed barrier.",
+            "refund_paise": 1000,
+        },
+    )
+    assert settled.status_code == 200, settled.text
+    run_outbox(session_factory)
+    assert balance(session_factory, ledger.host_available(host_id)) == 0  # refund on its way
+    assert pay_refunds(session_factory, provider) == 1
+    assert balance(session_factory, ledger.host_available(host_id)) == host_share(
+        session_factory, booking_id
+    ) - host_part_of_refund(session_factory, booking_id, 1000)
 
 
 # ---------- commission rates (EARN-R2) ----------

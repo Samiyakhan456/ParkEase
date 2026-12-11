@@ -37,6 +37,7 @@ from app.core import audit, clock, idempotency, outbox
 from app.core.audit import RequestMeta
 from app.core.auth import Capability, Principal
 from app.core.errors import AppError
+from app.core.idempotency import IdempotencyCache
 from app.core.logging import get_logger
 from app.core.metrics import PAYMENT_WEBHOOKS, PAYMENTS_SETTLED
 from app.core.outbox import backoff
@@ -755,6 +756,7 @@ def _pay(session: Session, provider: PaymentProvider, claim: _Claim) -> bool:
             _set_status(session, refund, "FAILED", "refund_failed")
             PAYMENTS_SETTLED.labels("REFUND", "FAILED").inc()
             log.error("payment.refund_failed", refund_id=str(refund.id))  # an admin must act
+            release_due_booking(session, refund.booking_id)  # a kept share (D75)
         else:
             refund.next_retry_at = clock.now() + backoff(refund.retry_count, base_seconds=30)
             _record(session, refund, "refund_retry_scheduled", "PENDING", "PENDING")
@@ -804,6 +806,7 @@ def _complete_refund(session: Session, refund: Payment, provider_refund_id: str)
     )
     PAYMENTS_SETTLED.labels("REFUND", "REFUNDED").inc()
     log.info("payment.refunded", refund_id=str(refund.id), original_status=original.status)
+    release_due_booking(session, original.booking_id)  # a cancelled booking's kept share (D75)
 
 
 def _released(session: Session, booking_id: uuid.UUID) -> bool:
@@ -854,6 +857,36 @@ def release_completed_booking(session: Session, booking_id: uuid.UUID) -> int:
     return int(pending)
 
 
+def _refund_in_flight(session: Session, payment_id: uuid.UUID) -> bool:
+    return (
+        session.scalar(
+            select(Payment.id)
+            .where(
+                Payment.original_payment_id == payment_id,
+                Payment.payment_type == "REFUND",
+                Payment.status.in_(("CREATED", "PENDING")),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def release_due_booking(session: Session, booking_id: uuid.UUID) -> int:
+    """Release the host's earnings for a booking that is due (DECISIONS D75): a completed one
+    (as on `booking.completed`), or one that ended without a stay, cancelled with a share kept
+    or a no-show, once no refund of it is still on its way (paid, or failed for good). Never
+    while a dispute is open. Idempotent, in the caller's transaction; returns the amount."""
+    terms = booking_service.payment_terms(session, booking_id)
+    if terms.status != "COMPLETED":
+        if not (terms.status == "CANCELLED" or terms.no_show):
+            return 0
+        payment = _booking_payment(session, booking_id, lock=True)
+        if payment is None or _refund_in_flight(session, payment.id):
+            return 0
+    return release_completed_booking(session, booking_id)
+
+
 def dispute_resolved(
     session: Session, booking_id: uuid.UUID, dispute_id: uuid.UUID, refund_paise: int
 ) -> Payment | None:
@@ -877,8 +910,7 @@ def dispute_resolved(
                     reason="dispute_resolved",
                     key=f"refund:dispute:{dispute_id}",
                 )
-    if booking_service.payment_terms(session, booking_id).status == "COMPLETED":
-        release_completed_booking(session, booking_id)
+    release_due_booking(session, booking_id)
     return refund
 
 
@@ -903,14 +935,16 @@ def admin_refund(
     data: AdminRefundRequest,
     idempotency_key: str | None,
     meta: RequestMeta,
+    idempotency_cache: IdempotencyCache | None = None,
 ) -> CreatedRefund:
-    """ADMIN-F6: refund part or all of a payment, audited. `Idempotency-Key` required."""
+    """ADMIN-F6: refund part or all of a payment, audited. `Idempotency-Key` required.
+    `idempotency_cache`: the Redis fast path for retries (spec 13)."""
     key = idempotency.check_key(idempotency_key)
     scope = f"{REFUND_SCOPE}:{principal.user_id}"
     request_hash = idempotency.fingerprint(
         {"payment_id": str(payment_id), **data.model_dump(mode="json")}
     )
-    stored = idempotency.begin(session, scope, key, request_hash)
+    stored = idempotency.begin(session, scope, key, request_hash, cache=idempotency_cache)
     if stored is not None:
         session.rollback()
         return CreatedRefund(stored.status_code, stored.body, replayed=True)
@@ -950,7 +984,7 @@ def admin_refund(
     if refund_now is None:
         raise RuntimeError(f"refund {refund_id} disappeared")
     body = _responses(session, [refund_now])[0].model_dump(mode="json")
-    idempotency.finish(session, scope, key, 201, body)
+    idempotency.finish(session, scope, key, 201, body, cache=idempotency_cache)
     session.commit()
     return CreatedRefund(201, body, replayed=False)
 

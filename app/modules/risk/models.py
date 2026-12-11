@@ -39,6 +39,12 @@ def _in(column: str, values: tuple[str, ...]) -> str:
     return f"{column} IN ({', '.join(repr(value) for value in values)})"
 
 
+# The partial unique index's condition, as literal SQL. Upserts name the same text as their
+# ON CONFLICT condition: with the values sent as parameters PostgreSQL cannot match the index
+# once it plans the prepared statement generically (DECISIONS D78).
+OPEN_CONDITION = "status = 'OPEN'"
+
+
 class RiskFlag(Base):
     __tablename__ = "risk_flags"
     __table_args__ = (
@@ -52,7 +58,7 @@ class RiskFlag(Base):
             "subject_type",
             "subject_id",
             unique=True,
-            postgresql_where=text("status = 'OPEN'"),
+            postgresql_where=text(OPEN_CONDITION),
         ),
         Index("risk_flags_queue_idx", "status", text("score DESC"), "created_at"),
         Index("risk_flags_subject_idx", "subject_type", "subject_id", "rule_code"),

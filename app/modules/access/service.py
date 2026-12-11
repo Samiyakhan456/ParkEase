@@ -12,8 +12,10 @@ import hashlib
 import secrets
 import uuid
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from sqlalchemy import ColumnElement, and_, func, or_, select
@@ -21,15 +23,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import audit, clock, outbox
+from app.core.after_commit import after_commit
 from app.core.audit import RequestMeta
 from app.core.auth import Capability, Principal
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.core.locks import Locks
 from app.core.logging import get_logger
 from app.core.metrics import ACCESS_SCANS
 from app.modules.access import tokens
 from app.modules.access.models import EntryLog, Gate, QrCredential, ScannerDevice
 from app.modules.access.qr_image import svg_data_uri
+from app.modules.access.qr_state import FINAL_BOOKING_STATUSES, FinalPass, QrStateCache
 from app.modules.access.schemas import (
     AccessLogEntry,
     AccessLogPage,
@@ -695,6 +700,9 @@ def _decide_scan(
     attempt: _Attempt,
     now: datetime,
     meta: RequestMeta,
+    held: ExitStack,
+    locks: Locks | None,
+    qr_state: QrStateCache | None,
 ) -> ScanResponse:
     # Steps 2-3: a token we signed, or INVALID_SIGNATURE (malformed ones too, booking NULL).
     try:
@@ -702,10 +710,25 @@ def _decide_scan(
     except tokens.InvalidToken:
         return _deny(session, attempt, "INVALID_SIGNATURE", now)
     attempt.token_id = claims.token_id
-    credential = session.get(QrCredential, claims.token_id)
-    booking = None
-    if credential is not None and credential.booking_id == claims.booking_id:
-        booking = booking_service.access_booking(session, credential.booking_id)
+    # The pass and its booking: from Redis when the pass reached a final state (spec 13
+    # `qr:{credentialId}`), otherwise from the database.
+    final = qr_state.get(claims.token_id) if qr_state is not None else None
+    if final is not None and final.booking.id != claims.booking_id:
+        final = None
+    booking: AccessBooking | None
+    if final is not None:
+        booking, revoked = final.booking, final.revoked
+    else:
+        credential = session.get(QrCredential, claims.token_id)
+        booking = None
+        if credential is not None and credential.booking_id == claims.booking_id:
+            booking = booking_service.access_booking(session, credential.booking_id)
+        revoked = credential is not None and credential.status == "REVOKED"
+        settled = booking is not None and (revoked or booking.status in FINAL_BOOKING_STATUSES)
+        if qr_state is not None and booking is not None and settled:
+            state = FinalPass(booking=booking, revoked=revoked)
+            remember = partial(qr_state.remember, claims.token_id, state, claims.valid_until)
+            after_commit(session, remember)
     here = booking is not None and booking.listing_id == scanner.listing_id
     if here and booking is not None:
         # Only a booking at this listing is named in its log (ACCESS-R3): another host's
@@ -717,12 +740,19 @@ def _decide_scan(
         return _deny(session, attempt, "EXPIRED_QR", now)
     # Step 5. Another listing's booking reads as not found (ACCESS-R3), checked before
     # revocation so a pass from elsewhere reveals nothing (DECISIONS D55).
-    if credential is None or booking is None or not here:
+    if booking is None or not here:
         attempt.shown = None
         return _deny(session, attempt, "BOOKING_NOT_FOUND", now)
-    if credential.status == "REVOKED":  # QR-R9
+    if revoked:  # QR-R9
         return _deny(session, attempt, "QR_REVOKED", now)
-    # Step 6: one scan of a booking at a time.
+    if final is not None:  # COMPLETED or CANCELLED never change: steps 7-8 only refuse
+        return _apply(session, attempt, booking, now, meta=meta, window=True)
+    # Step 6: one scan of a booking at a time (the Redis lock is best effort, spec 13; the
+    # row lock decides).
+    if locks is not None:
+        held.enter_context(
+            locks.hold(f"entry_lock:{booking.id}", lease_seconds=5.0, wait_seconds=1.0)
+        )
     locked = booking_service.access_booking(session, booking.id, lock=True)
     if locked is None:  # bookings are never deleted
         raise RuntimeError(f"booking {booking.id} vanished")
@@ -808,34 +838,42 @@ def scan(
     data: ScanRequest,
     keys: QrKeys,
     meta: RequestMeta = audit.SYSTEM,
+    *,
+    locks: Locks | None = None,
+    qr_state: QrStateCache | None = None,
 ) -> ScanResponse:
     """POST /access/scan, in spec 12.2 order. Always an answer, never an error: a refusal is
-    `access_granted: false` with its reason. Everything commits together (step 9)."""
+    `access_granted: false` with its reason. Everything commits together (step 9). `locks` and
+    `qr_state` are the Redis helpers of spec 13; without them (or Redis) the answer is the same.
+    """
     now = clock.now()
     request_id = str(data.request_id)
-    _lock_request(session, scanner.device_id, request_id)
-    attempt = _Attempt(
-        action=data.action,
-        listing_id=scanner.listing_id,
-        request_id=request_id,
-        gate_id=scanner.gate_id,
-        scanner_id=scanner.device_id,
-    )
-    original = _replay(session, scanner, request_id)
-    if original is not None:  # step 1: the first answer again, and a log row saying so
-        response = ScanResponse.model_validate({**(original.response or {}), "duplicate": True})
-        attempt.action = original.action  # type: ignore[assignment]
-        attempt.booking_id = original.booking_id
-        attempt.token_id = original.token_id
-        _log(session, attempt, response, now, reason="DUPLICATE_REQUEST")
-        result = "duplicate"
-    else:
-        response = _decide_scan(session, scanner, data, keys, attempt, now, meta)
-        result = "granted" if response.access_granted else str(response.reason)
-    device = session.get(ScannerDevice, scanner.device_id)
-    if device is not None:
-        device.last_seen_at = now
-    session.commit()
+    with ExitStack() as held:  # a Redis entry lock is released after the commit
+        _lock_request(session, scanner.device_id, request_id)
+        attempt = _Attempt(
+            action=data.action,
+            listing_id=scanner.listing_id,
+            request_id=request_id,
+            gate_id=scanner.gate_id,
+            scanner_id=scanner.device_id,
+        )
+        original = _replay(session, scanner, request_id)
+        if original is not None:  # step 1: the first answer again, and a log row saying so
+            response = ScanResponse.model_validate({**(original.response or {}), "duplicate": True})
+            attempt.action = original.action  # type: ignore[assignment]
+            attempt.booking_id = original.booking_id
+            attempt.token_id = original.token_id
+            _log(session, attempt, response, now, reason="DUPLICATE_REQUEST")
+            result = "duplicate"
+        else:
+            response = _decide_scan(
+                session, scanner, data, keys, attempt, now, meta, held, locks, qr_state
+            )
+            result = "granted" if response.access_granted else str(response.reason)
+        device = session.get(ScannerDevice, scanner.device_id)
+        if device is not None:
+            device.last_seen_at = now
+        session.commit()
     ACCESS_SCANS.labels(data.action, result).inc()
     log.info(
         "access.scan",

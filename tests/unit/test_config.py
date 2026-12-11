@@ -1,6 +1,8 @@
 """Settings come from the environment, with safe defaults."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 from cryptography.fernet import Fernet
@@ -137,3 +139,11 @@ def test_development_gets_a_development_qr_secret(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("QR_SECRETS", "")
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     assert settings.qr_secret_map == {"k1": DEVELOPMENT_QR_SECRET}
+
+
+def test_example_env_file_has_no_comment_after_an_empty_value_D80() -> None:
+    """Docker Compose reads `KEY=   # note` as the value "# note"; pydantic-settings reads it as
+    empty. Found at Gate 8b: METRICS_TOKEN became the comment and Prometheus got 401."""
+    example = Path(__file__).resolve().parents[2] / ".env.example"
+    bad = [line for line in example.read_text().splitlines() if re.match(r"^[A-Z0-9_]+=\s+#", line)]
+    assert bad == []

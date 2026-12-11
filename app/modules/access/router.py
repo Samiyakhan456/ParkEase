@@ -10,6 +10,7 @@ from app.core.auth import Capability, Principal
 from app.core.clock import UtcDatetime
 from app.core.deps import (
     AdminDep,
+    LocksDep,
     MetaDep,
     RateLimiterDep,
     SessionDep,
@@ -21,6 +22,7 @@ from app.core.logging import get_logger
 from app.core.rate_limit import Rule
 from app.modules.access import service
 from app.modules.access.gate_controller import GateController
+from app.modules.access.qr_state import QrStateCache
 from app.modules.access.schemas import (
     AccessLogPage,
     DeviceCreate,
@@ -87,6 +89,13 @@ def get_gate_controller(request: Request) -> GateController:
 GateControllerDep = Annotated[GateController, Depends(get_gate_controller)]
 
 
+def get_qr_state(request: Request) -> QrStateCache:
+    return cast(QrStateCache, request.app.state.qr_state)
+
+
+QrStateDep = Annotated[QrStateCache, Depends(get_qr_state)]
+
+
 # ---------- scanner devices ----------
 
 
@@ -116,12 +125,22 @@ def scan(
     limiter: RateLimiterDep,
     controller: GateControllerDep,
     meta: MetaDep,
+    locks: LocksDep,
+    qr_state: QrStateDep,
 ) -> ScanResponse:
     limiter.enforce(
         Rule("access_scan_device", settings.scans_per_device_per_minute, 60),
         str(scanner.device_id),
     )
-    response = service.scan(session, scanner, data, QrKeys.from_settings(settings), meta)
+    response = service.scan(
+        session,
+        scanner,
+        data,
+        QrKeys.from_settings(settings),
+        meta,
+        locks=locks,
+        qr_state=qr_state,
+    )
     if response.access_granted and not response.duplicate:
         try:
             controller.open(scanner.gate_id)

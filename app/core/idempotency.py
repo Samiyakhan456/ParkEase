@@ -10,8 +10,12 @@ exists if and only if the operation committed:
     commits (then it gets the stored response) or rolls back (then it runs itself);
   * a failed operation (an error response) leaves no key behind, so the client may retry.
 
-Keys expire after 24 hours (spec 13); the worker deletes expired ones (`purge_expired`). Redis
-may front this table in Gate 8; the table stays authoritative.
+Keys expire after 24 hours (spec 13); the worker deletes expired ones (`purge_expired`).
+
+`IdempotencyCache` is the Redis fast path of spec 13 (`idempotency:{hash of scope and key}`):
+a copy of each stored response, written only after the commit and expiring with the row, so a
+retry is answered without touching the database. The table stays authoritative: a miss, or
+Redis being off or failing, goes to it.
 """
 
 import hashlib
@@ -21,14 +25,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from redis import RedisError
 from sqlalchemy import DateTime, Index, Text, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.core import clock
+from app.core.after_commit import after_commit
 from app.core.db import Base
 from app.core.errors import AppError
+from app.core.metrics import CACHE_LOOKUPS
+from app.core.redis import RedisGuard
 
 DEFAULT_TTL = timedelta(hours=24)
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{8,128}$")
@@ -77,11 +85,87 @@ def fingerprint(document: Any) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _reused() -> AppError:
+    return AppError(
+        "IDEMPOTENCY_KEY_REUSED",
+        "This Idempotency-Key was already used for a different request. "
+        "Send a new key for a new request.",
+        422,
+    )
+
+
+class IdempotencyCache:
+    def __init__(self, guard: RedisGuard) -> None:
+        self._guard = guard
+
+    @staticmethod
+    def _key(scope: str, key: str) -> str:
+        return "idempotency:" + hashlib.sha256(f"{scope}\x00{key}".encode()).hexdigest()[:40]
+
+    def lookup(self, scope: str, key: str, request_hash: str) -> StoredResponse | None:
+        """The stored response, or None (a miss, or Redis off). A different body is refused
+        here exactly as the table would refuse it."""
+        client = self._guard.client()
+        if client is None:
+            CACHE_LOOKUPS.labels("idempotency", "bypass").inc()
+            return None
+        try:
+            raw = client.get(self._key(scope, key))
+        except (RedisError, OSError) as exc:
+            self._guard.failed("idempotency_get", exc)
+            CACHE_LOOKUPS.labels("idempotency", "bypass").inc()
+            return None
+        if raw is None:
+            CACHE_LOOKUPS.labels("idempotency", "miss").inc()
+            return None
+        stored = json.loads(raw)
+        if datetime.fromisoformat(stored["expires"]) <= clock.now():  # as the table decides
+            CACHE_LOOKUPS.labels("idempotency", "miss").inc()
+            return None
+        if stored["hash"] != request_hash:
+            raise _reused()
+        CACHE_LOOKUPS.labels("idempotency", "hit").inc()
+        return StoredResponse(int(stored["status"]), stored["body"])
+
+    def store(
+        self, scope: str, key: str, request_hash: str, response: StoredResponse, expires: datetime
+    ) -> None:
+        """Copy a committed response (call only once it is committed)."""
+        client = self._guard.client()
+        seconds = int((expires - clock.now()).total_seconds())
+        if client is None or seconds <= 0:
+            return
+        value = json.dumps(
+            {
+                "hash": request_hash,
+                "status": response.status_code,
+                "body": response.body,
+                "expires": expires.isoformat(),
+            },
+            separators=(",", ":"),
+        )
+        try:
+            client.set(self._key(scope, key), value, ex=seconds)
+        except (RedisError, OSError) as exc:
+            self._guard.failed("idempotency_set", exc)
+
+
 def begin(
-    session: Session, scope: str, key: str, request_hash: str, ttl: timedelta = DEFAULT_TTL
+    session: Session,
+    scope: str,
+    key: str,
+    request_hash: str,
+    ttl: timedelta = DEFAULT_TTL,
+    *,
+    cache: IdempotencyCache | None = None,
 ) -> StoredResponse | None:
     """Claim `key` within `scope` for the current transaction (None: go ahead), or return the
-    response stored by an earlier request with the same key and body."""
+    response stored by an earlier request with the same key and body (from Redis when it has
+    a copy)."""
+    if cache is not None:
+        copied = cache.lookup(scope, key, request_hash)
+        if copied is not None:
+            return copied
     now = clock.now()
     claimed = session.execute(
         pg_insert(IdempotencyRecord)
@@ -107,25 +191,39 @@ def begin(
         session.flush()
         return None
     if record.request_hash != request_hash:
-        raise AppError(
-            "IDEMPOTENCY_KEY_REUSED",
-            "This Idempotency-Key was already used for a different request. "
-            "Send a new key for a new request.",
-            422,
-        )
+        raise _reused()
     if record.response_code is None or record.response_body is None:
         # Keys commit together with their response, so this cannot happen.
         raise RuntimeError("idempotency key stored without a response")
     return StoredResponse(record.response_code, record.response_body)
 
 
-def finish(session: Session, scope: str, key: str, status_code: int, body: dict[str, Any]) -> None:
-    """Store the response with the key (before the operation's commit)."""
-    session.execute(
+def finish(
+    session: Session,
+    scope: str,
+    key: str,
+    status_code: int,
+    body: dict[str, Any],
+    *,
+    cache: IdempotencyCache | None = None,
+) -> None:
+    """Store the response with the key (before the operation's commit); with `cache`, Redis
+    gets a copy once the transaction has committed. Pass `cache` only for a key's final
+    answer: an operation that stores a first answer and replaces it later (a refund, a payout
+    run) gives the cache only the second, so Redis never holds an answer the table replaced.
+    Only `finish` writes the copy, which is what keeps it from ever going back in time."""
+    record = session.execute(
         update(IdempotencyRecord)
         .where(IdempotencyRecord.scope == scope, IdempotencyRecord.key == key)
         .values(response_code=status_code, response_body=body)
-    )
+        .returning(IdempotencyRecord.request_hash, IdempotencyRecord.expires_at)
+    ).one()
+    if cache is not None:
+        stored = StoredResponse(status_code, body)
+        after_commit(
+            session,
+            lambda: cache.store(scope, key, record.request_hash, stored, record.expires_at),
+        )
 
 
 def purge_expired(session: Session, *, batch: int = 1000) -> int:

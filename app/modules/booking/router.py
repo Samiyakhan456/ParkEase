@@ -12,6 +12,8 @@ from app.core.auth import Capability, Principal
 from app.core.clock import UtcDatetime
 from app.core.deps import (
     AdminDep,
+    IdempotencyCacheDep,
+    LocksDep,
     MetaDep,
     OptionalPrincipalDep,
     RateLimiterDep,
@@ -87,6 +89,8 @@ def create_booking(
     limiter: RateLimiterDep,
     meta: MetaDep,
     settings: SettingsDep,
+    locks: LocksDep,
+    idempotency_cache: IdempotencyCacheDep,
     idempotency_key: IdempotencyKey = None,
     search_session: Annotated[
         str | None,
@@ -107,6 +111,8 @@ def create_booking(
             payment_service.open_booking_payment, provider=settings.payment_provider
         ),
         search_session=search_session,
+        locks=locks,
+        idempotency_cache=idempotency_cache,
     )
     headers = {"Idempotent-Replayed": "true"} if result.replayed else None
     return JSONResponse(result.body, status_code=result.status_code, headers=headers)

@@ -12,12 +12,14 @@ import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import analytics, clock
+from app.core.after_commit import after_commit
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
@@ -27,9 +29,12 @@ from app.modules.booking import service as booking_service
 from app.modules.geo import geohash
 from app.modules.geo.cache import GeoCache
 from app.modules.geo.geocoding import Geocoder, GeocoderUnavailable
+from app.modules.geo.hot_zones import HotZones
 from app.modules.geo.models import SearchEvent
 from app.modules.geo.schemas import (
     BboxParams,
+    HotZone,
+    HotZoneList,
     NearbyParams,
     Origin,
     PlacePage,
@@ -60,6 +65,7 @@ MAX_WINDOW = timedelta(days=400)
 class SearchContext:
     session_id: str | None  # X-Search-Session, as sent
     user_id: uuid.UUID | None
+    hot_zones: HotZones | None = None  # counts the search's area (spec 13) once committed
 
 
 # ---------- validation ----------
@@ -222,7 +228,8 @@ def _record(
     filters: dict[str, Any],
     results: int,
 ) -> None:
-    """GEO-R2: one row per search (the first page only; later pages are the same search)."""
+    """GEO-R2: one row per search (the first page only; later pages are the same search),
+    and one more search for its area's hot-zone count once that row is committed."""
     session.add(
         SearchEvent(
             session_id=_session_id(context.session_id),
@@ -235,6 +242,8 @@ def _record(
             created_at=clock.now(),
         )
     )
+    if context.hot_zones is not None:
+        after_commit(session, partial(context.hot_zones.count, origin[0], origin[1]))
 
 
 def _filters_document(kind: str, params: NearbyParams | BboxParams) -> dict[str, Any]:
@@ -418,3 +427,27 @@ def first_searches(session: Session, session_ids: Collection[str]) -> dict[str, 
         .group_by(SearchEvent.session_id)
     ).all()
     return {str(row[0]): row[1] for row in rows}
+
+
+# ---------- hot zones (spec 13, DECISIONS D76) ----------
+
+
+def hot_zones(zones: HotZones, limit: int) -> HotZoneList:
+    """GET /admin/metrics/hotzones: the most searched areas of the window (from Redis)."""
+    busiest = zones.busiest(limit)
+    items = []
+    for zone in busiest or []:
+        lat, lng = geohash.centre(zone.cell)
+        min_lat, min_lng, max_lat, max_lng = geohash.bounds(zone.cell)
+        items.append(
+            HotZone(
+                geohash=zone.cell,
+                lat=round(lat, 6),
+                lng=round(lng, 6),
+                bbox=[round(v, 6) for v in (min_lng, min_lat, max_lng, max_lat)],
+                searches=zone.searches,
+            )
+        )
+    return HotZoneList(
+        window_seconds=zones.window_seconds, available=busiest is not None, items=items
+    )

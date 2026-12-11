@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -30,7 +30,7 @@ from app.modules.host import service as host_service
 from app.modules.identity import service as identity_service
 from app.modules.listing import service as listing_service
 from app.modules.risk import rules
-from app.modules.risk.models import RiskFlag, RiskSignal
+from app.modules.risk.models import OPEN_CONDITION, RiskFlag, RiskSignal
 from app.modules.risk.rules import Hit, Window
 from app.modules.risk.schemas import FlagStatus, ReviewRequest, RiskFlagPage, RiskFlagResponse
 
@@ -139,7 +139,7 @@ def _flag(
     session.execute(
         statement.on_conflict_do_update(
             index_elements=["rule_code", "subject_type", "subject_id"],
-            index_where=RiskFlag.status == "OPEN",
+            index_where=text(OPEN_CONDITION),  # literal: see the model
             set_={
                 "hits": RiskFlag.hits + 1,
                 "score": func.greatest(RiskFlag.score, statement.excluded.score),

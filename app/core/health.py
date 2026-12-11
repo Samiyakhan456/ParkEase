@@ -44,4 +44,5 @@ def metrics(request: Request) -> Response:
             raise AppError("UNAUTHENTICATED", "A metrics token is required.", 401)
     elif settings.is_production:
         raise AppError("NOT_FOUND", "Not found.", 404)
+    redis_status(request.app.state.redis)  # keeps parkease_redis_up current at every scrape
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

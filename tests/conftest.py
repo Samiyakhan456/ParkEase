@@ -76,6 +76,7 @@ def make_settings(**overrides: object) -> Settings:
         "storage_dir": _SHARED_STORAGE / "uploads",
         "private_storage_dir": _SHARED_STORAGE / "private",
         "geocoder": "none",  # tests never call OpenStreetMap; they install a fake
+        "worker_metrics_port": 0,  # a test that wants the worker's /metrics picks a free port
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]

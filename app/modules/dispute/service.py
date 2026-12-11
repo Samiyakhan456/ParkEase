@@ -16,7 +16,7 @@ from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -27,7 +27,7 @@ from app.core.errors import AppError
 from app.core.logging import get_logger
 from app.modules.booking import service as booking_service
 from app.modules.booking.service import NoticeBooking
-from app.modules.dispute.models import ACTIVE, Dispute
+from app.modules.dispute.models import ACTIVE, ACTIVE_CONDITION, Dispute
 from app.modules.dispute.schemas import (
     AdminDispute,
     AdminDisputePage,
@@ -124,7 +124,7 @@ def open_dispute(
         )
         .on_conflict_do_nothing(
             index_elements=[Dispute.booking_id],
-            index_where=Dispute.status.in_(ACTIVE),
+            index_where=text(ACTIVE_CONDITION),  # literal: see the model
         )
         .returning(Dispute.id)
     )

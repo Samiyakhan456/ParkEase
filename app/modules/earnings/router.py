@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 
 from app.core.auth import Capability, Principal
 from app.core.clock import UtcDatetime
-from app.core.deps import AdminDep, MetaDep, SessionDep, require
+from app.core.deps import AdminDep, IdempotencyCacheDep, MetaDep, SessionDep, require
 from app.modules.earnings import service
 from app.modules.earnings.providers import PayoutProvider
 from app.modules.earnings.schemas import (
@@ -87,6 +87,9 @@ def process_payouts(
     session: SessionDep,
     provider: ProviderDep,
     meta: MetaDep,
+    idempotency_cache: IdempotencyCacheDep,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> PayoutRun:
-    return service.admin_process(session, principal, provider, idempotency_key, meta)
+    return service.admin_process(
+        session, principal, provider, idempotency_key, meta, idempotency_cache
+    )

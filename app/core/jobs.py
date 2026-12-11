@@ -7,13 +7,18 @@ job: jobs claim their rows with SKIP LOCKED.
 A job with a `period` (such as `weekly(...)`) runs once per period whatever the number of
 workers or restarts: the first run in a period records it in `job_runs` (primary key: job and
 period), and the others find it there. The record is part of the run's transaction, so a run
-that fails before its first commit is tried again (DECISIONS D69)."""
+that fails before its first commit is tried again (DECISIONS D69).
+
+Each run gets its own `request_id` (bound for the logs, and carried by the outbox events it
+publishes) and is timed in `parkease_job_duration_seconds`."""
 
 import time
+import uuid
 from collections.abc import Callable
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import structlog
 from sqlalchemy import DateTime, Text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
@@ -21,6 +26,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 from app.core import clock
 from app.core.db import Base
 from app.core.logging import get_logger
+from app.core.metrics import JOB_DURATION
 
 log = get_logger("app.jobs")
 
@@ -85,6 +91,11 @@ class PeriodicJob:
         if now < self._next_run:
             return 0
         self._next_run = now + self.interval_seconds
+        with structlog.contextvars.bound_contextvars(job=self.name, request_id=uuid.uuid4().hex):
+            return self._run(session_factory)
+
+    def _run(self, session_factory: sessionmaker[Session]) -> int:
+        started = time.perf_counter()
         try:
             with session_factory() as session:
                 if self.period is not None:
@@ -92,10 +103,12 @@ class PeriodicJob:
                     if period is None or not claim_period(session, self.name, period):
                         session.rollback()
                         return 0
-                    log.info("job.period_started", job=self.name, period=period)
+                    log.info("job.period_started", period=period)
                 count = self.work(session)
                 session.commit()
         except Exception:  # the worker must outlive a failing job
-            log.exception("job.failed", job=self.name)
+            JOB_DURATION.labels(self.name, "failed").observe(time.perf_counter() - started)
+            log.exception("job.failed")
             return 0
+        JOB_DURATION.labels(self.name, "ok").observe(time.perf_counter() - started)
         return count

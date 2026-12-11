@@ -983,10 +983,120 @@ new reviews. A week with no bookings, no earnings and no new reviews sends nothi
   the period, of the time from the session's first search to its first booking.
 
 ### D74. Questions left for the owner (Gate 8a)
-- A **cancelled** booking's kept share (the part not refunded) stays in `HOST_PENDING`: EARN-R1
-  pays only completed bookings, so it is never paid out.
-- A **no-show** booking (paid, never entered) stays `CONFIRMED`, so its earnings are never
-  released either. Both need a rule from the owner (for example: release after the end time).
+- A **cancelled** booking's kept share (the part not refunded) stayed in `HOST_PENDING`: EARN-R1
+  pays only completed bookings, so it was never paid out.
+- A **no-show** booking (paid, never entered) stays `CONFIRMED`, so its earnings were never
+  released either. *Answered at Gate 8b: see D75.*
+
+### D75. Cancelled and no-show bookings are paid out (owner's choice at Gate 8b: "Pay both out")
+A departure from EARN-R1, which pays only completed bookings.
+- **Cancelled:** what the host keeps of a cancelled booking (the part its policy does not
+  refund) is released to `HOST_AVAILABLE` once no refund of it is on its way: at once if
+  nothing is refunded, otherwise when the refund is paid, or when it fails for good (an admin
+  then settles it; a later refund is netted from the next payout, like any refund after a
+  payout).
+- **No-show:** a confirmed booking whose pass expired unused (its end time plus the booking's
+  own exit allowance, 24 hours by default) is marked once by the worker (`booking.mark_no_shows`,
+  every `SCHEDULE_INTERVAL_SECONDS`; new column `bookings.no_show_at`, migration `0013`) and
+  announced as `booking.no_show`; the Payment module then releases its earnings. The status
+  stays `CONFIRMED`: the spec has no no-show status.
+- **Both:** never while a dispute is open (settling it releases them, after its refund is
+  paid); released money joins the next payout like a completed booking's
+  (`payment/service.py` `release_due_booking`).
+- Still not released: a booking checked in and never checked out (it stays `CHECKED_IN`; the
+  overstay notice goes out, and the guard's manual exit completes it).
+
+### D76. The Redis keys of spec 13 (Gate 8b; hot zones: owner's choice "Count + admin list")
+Redis stays optional and never decides anything: every key below mirrors or speeds up what
+PostgreSQL decides, is written only after the deciding transaction commits
+(`app/core/after_commit.py`), and every flow gives the same answers with Redis off, failing or
+wiped (`tests/integration/test_redis_degradation.py`). The new keys share one `RedisGuard`
+(`app/core/redis.py`): after a failure they take their database path for 30 seconds, so a dead
+Redis costs one 0.5 s timeout, not one per request.
+- **`booking_lock:{spotId}`** (`app/core/locks.py`): `SET NX PX` with a random value, released
+  by a Lua compare-and-delete after the booking's commit. Lease 5 s; a request waits at most
+  2 s, then goes ahead without it and the exclusion constraint decides, as it always does. It
+  only makes requests for one spot take turns in Redis instead of colliding in PostgreSQL.
+- **`entry_lock:{bookingId}`**: the same lock around a scan of a live pass (lease 5 s, wait
+  1 s); the booking row lock stays authoritative.
+- **`qr:{credentialId}`** (`app/modules/access/qr_state.py`): only final states are kept (a
+  revoked pass, or a pass whose booking is COMPLETED or CANCELLED), until the pass's validity
+  ends. A scan of such a pass answers from the copy without reading the pass or the booking row
+  or taking its lock; the same steps decide it, so the answer is identical, and the attempt is
+  still logged in `entry_logs`. A pass in use is never cached. The spec's "revoked/used flag".
+- **`idempotency:{hash of scope and key}`**: a copy of each final stored response (booking
+  create, admin refund, payout run), written after the commit and expiring with the row; a
+  retry is answered from it, and a different body is refused there exactly as the table
+  refuses it. Provisional answers (a refund or payout run stores one before calling the
+  provider) are never copied, so Redis never holds an answer the table replaced.
+- **Hot zones**: the spec's `hotzone:{geohash}` became one sorted set per time bucket,
+  `hotzones:{bucket start}` (buckets of a twelfth of `HOT_ZONE_WINDOW_SECONDS`, default one
+  hour, at least a minute), counting first-page searches per precision-6 geohash cell (about
+  1.2 x 0.6 km). The busiest list is then one `ZUNION`, where per-cell keys would need a scan.
+  `GET /api/v1/admin/metrics/hotzones?limit=20` lists them with each cell's centre and box;
+  `available: false` and no items while Redis is off. Counts are approximate (the oldest
+  bucket counts whole) and lost with Redis: `search_events` stays the record (GEO-R2).
+- **Documented degradation** (spec 18 item 10): with Redis stopped or failing, searches skip
+  the cache, bookings and scans skip the locks and copies, rate limits fall back to each
+  process's own buckets (D27), `/readyz` says `degraded`, hot zones are empty. A wipe loses
+  the caches, the hot-zone counts and the rate-limit buckets (limits start afresh); nothing
+  else changes.
+
+### D77. Observability (spec 16.4; Gate 8b; Prometheus: owner's choice "Download Prometheus")
+- **New metrics:** `parkease_bookings_total{event}` (created, then every status change:
+  confirmed, failed, expired, cancelled, checked_in, completed; and no_show), `parkease_overstays_total`, counted after the commit so a
+  rolled-back change never counts; `parkease_redis_command_duration_seconds{command}`,
+  `parkease_redis_errors_total{command}` and `parkease_redis_up` (every command through the
+  timed client; refreshed by a PING at each `/metrics` scrape and every 5 s in the worker);
+  `parkease_locks_total{lock,result}`; `parkease_db_query_duration_seconds{kind}` (SELECT,
+  INSERT, UPDATE, DELETE, OTHER: never the statement text); `parkease_outbox_lag_seconds` and
+  `parkease_outbox_due_events` (sampled by the worker every 5 s; 0 in the API);
+  `parkease_outbox_event_duration_seconds{topic,result}`; `parkease_job_duration_seconds{job,
+  result}`. Cache lookups gained the `idempotency`, `qr` and `hot_zones` caches.
+- **The worker's own `/metrics`:** its counters (outbox, jobs, payouts, notifications, risk)
+  live in its process, so it serves them on `WORKER_METRICS_HOST:WORKER_METRICS_PORT`
+  (127.0.0.1:9101; 0.0.0.0 inside Docker, port not published), under the API's rule:
+  `Authorization: Bearer METRICS_TOKEN` when set, not served in production without one. A
+  taken port is logged and the worker runs on without metrics. Prometheus
+  (`docker compose --profile observability up -d prometheus`, `prom/prometheus:v3.16.0`)
+  scrapes `parkease-api` and `parkease-worker`; no Grafana.
+- **One request id from the API through the worker:** an outbox event stores the `request_id`
+  of the request (or job run) that published it (`outbox_events.request_id`, migration
+  `0014`); the worker binds it, with `event_id` and `topic`, to every line logged while it runs
+  the event's handlers, and to the events they publish. Each periodic job run gets its own
+  request id and logs with `job`.
+
+### D78. Upserts on partial unique indexes name the index condition as literal SQL (Gate 8b)
+Found by the load test: under load, `booking.created` handlers failed now and then with "there
+is no unique or exclusion constraint matching the ON CONFLICT specification" (28 of 870, each
+done on its retry). The risk flag upsert named its index condition as `status = %(param)s`.
+psycopg prepares a statement after its fifth run on a connection, and PostgreSQL may then plan
+it generically, without the value, and can no longer prove the partial unique index applies.
+The dispute and payout upserts had the same flaw. Each model now keeps its partial index's
+condition as one literal string (`OPEN_CONDITION`, `ACTIVE_CONDITION`, `IN_FLIGHT_CONDITION`),
+used by the index and by the upsert. Tests force every statement to be prepared and planned
+generically (`tests/factories.py` `generic_plan_sessions`); each failed before the fix.
+
+### D79. The load test is our own script, not Locust (Gate 8b)
+Spec 16.1 names Locust; as with the search benchmark (owner's choice at Gate 8: "Our own
+script, no download"), `scripts/load_test.py` uses only the standard library and the app's
+own code for its set-up. 50 virtual users (threads with one keep-alive connection each) pick
+70% search (nearby repeated, nearby new and map-area searches, as in `bench_search.py`), 20%
+listing detail and 10% booking + payment + scan, and wait 0.5-1.5 s between tasks. The set-up
+writes 50 load-test drivers (emails on parkease.test, unknown passwords) and a scanner at each
+of 1,200 free live listings straight into the stack's database, as `make create-scanner` does;
+each booking takes a listing of its own so it can be scanned in at once. The mock gateway's
+"pay" stands in for the provider and is left out of "standard API" (spec 16.1 excludes
+provider latency). The run leaves its users, bookings, passes and scanners in the database.
+
+### D80. No comment after an empty value in `.env.example` (found at Gate 8b)
+Docker Compose's `env_file` reads `METRICS_TOKEN=   # optional ...` as the value "# optional
+...", while pydantic-settings and the shell read it as empty. A `.env` copied from the example
+therefore protected `/metrics` with that comment as its token, and Prometheus was refused
+(401) on both targets; present since Gate 0, hidden because the development checkout has no
+`.env`. Comments for empty values now sit on the line above (`METRICS_TOKEN`,
+`LLM_PROVIDER`), and `tests/unit/test_config.py` refuses the pattern. Values with text keep
+their trailing comments, which Compose strips.
 
 ## Frontend (decided with the owner)
 

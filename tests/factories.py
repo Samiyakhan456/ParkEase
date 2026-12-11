@@ -6,7 +6,8 @@ many of them directly (`insert_host`, `insert_listing`)."""
 import io
 import math
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -14,11 +15,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from geoalchemy2 import WKTElement
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.auth import create_access_token
 from app.core.config import Settings
+from app.core.db import make_session_factory
 from app.modules.host.models import Host
 from app.modules.identity.models import User, UserRole
 from app.modules.identity.passwords import hash_password
@@ -508,3 +510,17 @@ def scan(
     )
     assert response.status_code == 200, response.text
     return dict(response.json())
+
+
+@contextmanager
+def generic_plan_sessions(database_url: str) -> Iterator[sessionmaker[Session]]:
+    """Sessions whose every statement is prepared and planned generically, as happens on a
+    long-lived connection after about ten runs of a statement (DECISIONS D78)."""
+    engine = create_engine(
+        database_url,
+        connect_args={"prepare_threshold": 0, "options": "-c plan_cache_mode=force_generic_plan"},
+    )
+    try:
+        yield make_session_factory(engine)
+    finally:
+        engine.dispose()

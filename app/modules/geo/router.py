@@ -1,11 +1,12 @@
-"""Search endpoints (spec 8.4). HTTP only: rate limits and parameter parsing; every rule lives
-in service.py."""
+"""Search endpoints (spec 8.4) and the admin hot-zone list (spec 13). HTTP only: rate limits
+and parameter parsing; every rule lives in service.py."""
 
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 
 from app.core.deps import (
+    AdminDep,
     MetaDep,
     OptionalPrincipalDep,
     RateLimiterDep,
@@ -16,7 +17,15 @@ from app.core.rate_limit import Rule
 from app.modules.geo import service
 from app.modules.geo.cache import GeoCache
 from app.modules.geo.geocoding import Geocoder
-from app.modules.geo.schemas import BboxParams, NearbyParams, PlacePage, PlaceParams, SearchPage
+from app.modules.geo.hot_zones import HotZones
+from app.modules.geo.schemas import (
+    BboxParams,
+    HotZoneList,
+    NearbyParams,
+    PlacePage,
+    PlaceParams,
+    SearchPage,
+)
 
 router = APIRouter()
 
@@ -37,7 +46,14 @@ def get_geocoder(request: Request) -> Geocoder:
 
 
 GeoCacheDep = Annotated[GeoCache, Depends(get_geo_cache)]
+
+
+def get_hot_zones(request: Request) -> HotZones:
+    return cast(HotZones, request.app.state.hot_zones)
+
+
 GeocoderDep = Annotated[Geocoder, Depends(get_geocoder)]
+HotZonesDep = Annotated[HotZones, Depends(get_hot_zones)]
 SearchSessionHeader = Annotated[
     str | None,
     Header(
@@ -57,13 +73,14 @@ def search_nearby(
     session: SessionDep,
     settings: SettingsDep,
     cache: GeoCacheDep,
+    zones: HotZonesDep,
     limiter: RateLimiterDep,
     meta: MetaDep,
     principal: OptionalPrincipalDep,
     search_session: SearchSessionHeader = None,
 ) -> SearchPage:
     limiter.enforce(_search_rule(settings.search_requests_per_minute), _client(meta))
-    context = service.SearchContext(search_session, principal.user_id if principal else None)
+    context = service.SearchContext(search_session, principal.user_id if principal else None, zones)
     return service.search_nearby(session, cache, settings, params, context)
 
 
@@ -72,13 +89,14 @@ def search_bbox(
     params: Annotated[BboxParams, Query()],
     session: SessionDep,
     settings: SettingsDep,
+    zones: HotZonesDep,
     limiter: RateLimiterDep,
     meta: MetaDep,
     principal: OptionalPrincipalDep,
     search_session: SearchSessionHeader = None,
 ) -> SearchPage:
     limiter.enforce(_search_rule(settings.search_requests_per_minute), _client(meta))
-    context = service.SearchContext(search_session, principal.user_id if principal else None)
+    context = service.SearchContext(search_session, principal.user_id if principal else None, zones)
     return service.search_bbox(session, settings, params, context)
 
 
@@ -92,3 +110,20 @@ def search_places(
 ) -> PlacePage:
     limiter.enforce(PLACE_SEARCH_PER_IP, _client(meta))
     return service.find_places(cache, geocoder, limiter, params)
+
+
+@router.get(
+    "/admin/metrics/hotzones",
+    response_model=HotZoneList,
+    summary="The most searched areas of the last hour (spec 13 hot zones; from Redis)",
+    description=(
+        "Searches counted per precision-6 geohash cell over `HOT_ZONE_WINDOW_SECONDS`. "
+        "`available: false` with no items while Redis is off or failing."
+    ),
+)
+def hot_zones(
+    _: AdminDep,
+    zones: HotZonesDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> HotZoneList:
+    return service.hot_zones(zones, limit)

@@ -11,6 +11,11 @@ once. Handlers MUST still be idempotent: one that calls an external provider (em
 repeat that call if the transaction fails after the call. Payloads carry ids, never secrets or
 personal data.
 
+Each event keeps the `request_id` of the request (or job run) that published it, and the
+dispatcher binds it to its log lines and to the events its handlers publish, so one id follows
+a change from the API through the worker (spec 16.4). Timings go to
+`parkease_outbox_event_duration_seconds`; `measure_lag` sets the lag gauges.
+
 `EventBus` is the producer-side interface, so a Kafka adapter can replace the table later.
 """
 
@@ -21,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
+import structlog
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, Text, func, select, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
@@ -28,6 +34,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 from app.core import clock
 from app.core.db import Base
 from app.core.logging import get_logger
+from app.core.metrics import OUTBOX_DUE, OUTBOX_EVENTS, OUTBOX_LAG
 
 log = get_logger("app.outbox")
 
@@ -56,6 +63,13 @@ class OutboxEvent(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    request_id: Mapped[str | None] = mapped_column(Text)
+
+
+def current_request_id() -> str | None:
+    """The request (or job run) being served, as bound for the logs."""
+    value = structlog.contextvars.get_contextvars().get("request_id")
+    return str(value) if value is not None else None
 
 
 class EventBus(Protocol):
@@ -70,7 +84,14 @@ def publish(
     available_at: datetime | None = None,
 ) -> None:
     """Add an event to the caller's transaction."""
-    session.add(OutboxEvent(topic=topic, payload=payload, available_at=available_at or clock.now()))
+    session.add(
+        OutboxEvent(
+            topic=topic,
+            payload=payload,
+            available_at=available_at or clock.now(),
+            request_id=current_request_id(),
+        )
+    )
 
 
 class OutboxEventBus:
@@ -136,40 +157,40 @@ class OutboxDispatcher:
 
             row.attempts += 1
             event = Event(id=row.id, topic=row.topic, payload=row.payload, attempt=row.attempts)
-            started = time.perf_counter()
-            try:
-                # A savepoint: a failing handler's writes are undone, but the claim (row lock)
-                # and the failure bookkeeping below stay in this transaction.
-                with session.begin_nested():
-                    for handler in self._registry.handlers_for(event.topic):
-                        handler(session, event)
-            except Exception as exc:
-                row.last_error = f"{type(exc).__name__}: {exc}"[:1000]
-                if row.attempts >= self._max_attempts:
-                    row.status = "FAILED"
-                    log.error(
-                        "outbox.failed", event_id=row.id, topic=row.topic, attempts=row.attempts
-                    )
-                else:
-                    row.available_at = clock.now() + backoff(row.attempts)
-                    log.warning(
-                        "outbox.retry_scheduled",
-                        event_id=row.id,
-                        topic=row.topic,
-                        attempts=row.attempts,
-                        error=type(exc).__name__,
-                    )
-                return True
-
-            row.status = "DONE"
-            row.processed_at = clock.now()
-            log.info(
-                "outbox.processed",
-                event_id=row.id,
-                topic=row.topic,
-                duration_ms=round((time.perf_counter() - started) * 1000, 2),
-            )
+            context: dict[str, Any] = {"event_id": row.id, "topic": row.topic}
+            if row.request_id is not None:
+                context["request_id"] = row.request_id
+            with structlog.contextvars.bound_contextvars(**context):
+                self._handle(session, row, event)
             return True
+
+    def _handle(self, session: Session, row: OutboxEvent, event: Event) -> None:
+        """Run the topic's handlers and record the outcome on the claimed row."""
+        started = time.perf_counter()
+        try:
+            # A savepoint: a failing handler's writes are undone, but the claim (row lock)
+            # and the failure bookkeeping below stay in this transaction.
+            with session.begin_nested():
+                for handler in self._registry.handlers_for(event.topic):
+                    handler(session, event)
+        except Exception as exc:
+            row.last_error = f"{type(exc).__name__}: {exc}"[:1000]
+            if row.attempts >= self._max_attempts:
+                row.status = "FAILED"
+                log.error("outbox.failed", attempts=row.attempts)
+            else:
+                row.available_at = clock.now() + backoff(row.attempts)
+                log.warning(
+                    "outbox.retry_scheduled", attempts=row.attempts, error=type(exc).__name__
+                )
+            result = "failed" if row.status == "FAILED" else "retry"
+            OUTBOX_EVENTS.labels(row.topic, result).observe(time.perf_counter() - started)
+            return
+        row.status = "DONE"
+        row.processed_at = clock.now()
+        elapsed = time.perf_counter() - started
+        OUTBOX_EVENTS.labels(row.topic, "done").observe(elapsed)
+        log.info("outbox.processed", duration_ms=round(elapsed * 1000, 2))
 
     def run_batch(
         self, max_events: int = 100, should_stop: Callable[[], bool] = lambda: False
@@ -182,3 +203,18 @@ class OutboxDispatcher:
                 break
             processed += 1
         return processed
+
+
+def measure_lag(session: Session) -> float:
+    """Set the lag gauges from the due events (the pending index serves this); returns the
+    lag in seconds."""
+    now = clock.now()
+    due, oldest = session.execute(
+        select(func.count(), func.min(OutboxEvent.available_at)).where(
+            OutboxEvent.status == "PENDING", OutboxEvent.available_at <= now
+        )
+    ).one()
+    lag = max(0.0, (now - oldest).total_seconds()) if oldest is not None else 0.0
+    OUTBOX_DUE.set(due)
+    OUTBOX_LAG.set(lag)
+    return lag

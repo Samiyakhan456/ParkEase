@@ -18,12 +18,14 @@ from app.core.platform_config import PlatformConfigEntry
 from app.modules.host.models import Host
 from app.modules.identity.models import User
 from app.modules.listing.models import ParkingSpot
+from app.modules.risk import rules
 from app.modules.risk import service as risk_service
 from app.modules.risk.models import RiskFlag, RiskSignal
 from app.worker import build_registry
 from tests.factories import (
     bearer,
     create_user,
+    generic_plan_sessions,
     insert_booking,
     insert_host,
     insert_listing,
@@ -481,3 +483,19 @@ def test_old_signals_are_deleted(
         assert risk_service.purge_signals(session) == 1
         session.commit()
         assert len(session.scalars(select(RiskSignal)).all()) == 1
+
+
+def test_a_flag_is_raised_and_added_to_when_postgres_plans_generically_RISK_R2_D78(
+    database_url: str,
+    session_factory: sessionmaker[Session],
+    user_id: uuid.UUID,
+    frozen_clock: datetime,
+) -> None:
+    """Found by the Gate 8b load test: on a long-lived connection the upsert is planned
+    generically, and its partial index condition must still match."""
+    with generic_plan_sessions(database_url) as sessions, sessions() as session:
+        for _ in range(3):
+            risk_service._flag(session, rules.PAYMENT_FAILURES, "user", user_id, rules.Hit(10))
+        session.commit()
+    (flag,) = flags(session_factory, rules.PAYMENT_FAILURES)
+    assert (flag.status, flag.hits) == ("OPEN", 3)
