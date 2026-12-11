@@ -93,6 +93,8 @@ def test_admin_f1_users_by_status_role_and_search(
 
     assert ids(q="ASHA") == ["Asha Rao"]
     assert ids(q="rao@exa") == ["Asha Rao"]
+    assert ids(q=str(asha)) == ["Asha Rao"]  # a whole id finds its user (the console links by id)
+    assert ids(q=str(asha)[:8]) == []  # part of an id is only text
     assert ids(status="SUSPENDED") == ["Bina"]
     assert ids(role="HOST") == ["Chetan 100% sure"]
     assert ids(q="0%") == ["Chetan 100% sure"]  # % is matched literally

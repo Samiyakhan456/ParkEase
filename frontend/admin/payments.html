@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payments | ParkEase admin</title>
+  <meta name="description" content="Payments, refunds, late fees and payouts.">
+  <meta name="theme-color" content="#0a2b5c">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/admin.css">
+
+  <script type="module" src="/js/pages/admin-payments.js"></script>
+</head>
+<body class="admin-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="admin">
+    <div data-admin-nav></div>
+    <main id="main" class="admin-main" tabindex="-1" aria-busy="true" data-main>
+      <header class="admin-head">
+        <div>
+          <h1 class="admin-head__title">Payments</h1>
+          <p class="admin-head__lead">Payments with their webhooks and ledger entries, refunds, late fees and payouts to hosts.</p>
+        </div>
+        <div class="admin-head__actions" data-head-actions hidden>
+          <button class="button" type="button" data-pay-hosts>Pay hosts now</button>
+        </div>
+      </header>
+      <div data-gate></div>
+      <div class="skeleton admin-skeleton" data-loading aria-hidden="true"></div>
+      <div data-content hidden>
+        <div data-tabs></div>
+        <form class="admin-filters" aria-label="Filter payments" data-payment-filters hidden>
+          <div class="field">
+            <label class="field__label" for="f-type">Type</label>
+            <select class="input select" id="f-type" name="payment_type" data-filter="payment_type">
+            <option value="">All types</option>
+            <option value="BOOKING">Booking</option>
+            <option value="PENALTY">Late fee</option>
+            <option value="REFUND">Refund</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="f-status">Status</label>
+            <select class="input select" id="f-status" name="status" data-filter="status">
+            <option value="">All statuses</option>
+            <option value="CREATED">Created</option>
+            <option value="PENDING">Pending</option>
+            <option value="AUTHORIZED">Authorised</option>
+            <option value="CAPTURED">Captured</option>
+            <option value="FAILED">Failed</option>
+            <option value="REFUNDED">Refunded</option>
+            <option value="PARTIALLY_REFUNDED">Partly refunded</option>
+            <option value="WAIVED">Waived</option>
+            </select>
+          </div>
+        </form>
+        <form class="admin-filters" aria-label="Filter late fees" data-fee-filters hidden>
+          <div class="field">
+            <label class="field__label" for="f-state">Late fees</label>
+            <select class="input select" id="f-state" name="state" data-filter="state">
+            <option value="owed">Still owed</option>
+            <option value="needs_attention">Needs attention</option>
+            <option value="collected">Collected</option>
+            <option value="waived">Waived</option>
+            <option value="all">All late fees</option>
+            </select>
+          </div>
+        </form>
+        <form class="admin-filters" aria-label="Filter payouts" data-payout-filters hidden>
+          <div class="field">
+            <label class="field__label" for="f-payout-status">Payouts</label>
+            <select class="input select" id="f-payout-status" name="status" data-filter="status">
+            <option value="ALL">All payouts</option>
+            <option value="PENDING">Pending</option>
+            <option value="PROCESSING">Being paid</option>
+            <option value="COMPLETED">Paid</option>
+            <option value="FAILED">Failed</option>
+            </select>
+          </div>
+        </form>
+        <ul class="admin-chips" role="list" aria-label="Filters from a link" data-chips hidden></ul>
+        <div class="admin-split" data-split>
+          <section class="admin-list" aria-label="Payments" data-list></section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

@@ -27,6 +27,25 @@ export const BOOKING_STATUS = {
   FAILED: 'Payment failed',
 };
 
+// What an access log entry records, and why a scan was refused (shared with the admin console).
+export const ACCESS_ACTIONS = {
+  ENTRY: 'Entry scan',
+  EXIT: 'Exit scan',
+  OVERRIDE_ENTRY: 'Let in by hand',
+  OVERRIDE_EXIT: 'Let out by hand',
+};
+export const ACCESS_REASONS = {
+  INVALID_SIGNATURE: 'Not a ParkEase pass',
+  EXPIRED_QR: 'Pass has expired',
+  BOOKING_NOT_CONFIRMED: 'Booking not paid, or cancelled',
+  ALREADY_CHECKED_IN: 'Already inside',
+  NOT_CHECKED_IN: 'Never came in',
+  BOOKING_NOT_FOUND: 'Booking not found here',
+  QR_REVOKED: 'Pass was cancelled',
+  INVALID_ACCESS_WINDOW: 'Outside the booking time',
+  DUPLICATE_REQUEST: 'Same scan sent twice',
+};
+
 export const HOST_STATUS = {
   NOT_SUBMITTED: 'Not submitted',
   PENDING: 'Waiting for review',

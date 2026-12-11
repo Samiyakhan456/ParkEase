@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Risk | ParkEase admin</title>
+  <meta name="description" content="Risk flags raised by the fraud rules.">
+  <meta name="theme-color" content="#0a2b5c">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/admin.css">
+
+  <script type="module" src="/js/pages/admin-risk.js"></script>
+</head>
+<body class="admin-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="admin">
+    <div data-admin-nav></div>
+    <main id="main" class="admin-main" tabindex="-1" aria-busy="true" data-main>
+      <header class="admin-head">
+        <div>
+          <h1 class="admin-head__title">Risk</h1>
+          <p class="admin-head__lead">Flags the fraud rules raised, highest score first. Nothing is suspended automatically: you decide.</p>
+        </div>
+      </header>
+      <div data-gate></div>
+      <div class="skeleton admin-skeleton" data-loading aria-hidden="true"></div>
+      <div data-content hidden>
+        <form class="admin-filters" aria-label="Filter flags" data-filters>
+          <div class="field">
+            <label class="field__label" for="f-status">Status</label>
+            <select class="input select" id="f-status" name="status" data-filter="status">
+            <option value="OPEN">Open</option>
+            <option value="REVIEWED">Confirmed</option>
+            <option value="DISMISSED">Dismissed</option>
+            <option value="ACTIONED">Suspended</option>
+            <option value="ALL">All flags</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="f-rule">Rule</label>
+            <select class="input select" id="f-rule" name="rule" data-filter="rule">
+            <option value="">Any rule</option>
+            <option value="RISK_FAILED_QR_SCANS">Many refused scans</option>
+            <option value="RISK_DUPLICATE_BOOKING">Same booking made again and again</option>
+            <option value="RISK_SUSPICIOUS_BOOKING_PATTERN">Unusual bookings</option>
+            <option value="RISK_PAYMENT_FAILURES">Payments failing</option>
+            <option value="RISK_QR_REPLAY">Pass shown again after use</option>
+            <option value="RISK_CANCELLATION_PATTERN">High cancellation rate</option>
+            <option value="RISK_HOST_LISTING_ABUSE">Suspicious listings</option>
+            <option value="RISK_REFRESH_TOKEN_REUSE">Sign-in token used twice</option>
+            </select>
+          </div>
+        </form>
+        <div class="admin-split" data-split>
+          <section class="admin-list" aria-label="Risk flags" data-list></section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

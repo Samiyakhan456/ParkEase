@@ -150,7 +150,8 @@ export function confirmAction({
         confirm.disabled = false;
         cancel.disabled = false;
         confirm.removeAttribute('aria-busy');
-        confirm.focus();
+        // An error may name the field to correct (admin.js fieldError); otherwise try again.
+        (error.field || confirm).focus();
       }
     });
     dialog.showModal();

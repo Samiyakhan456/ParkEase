@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Access logs | ParkEase admin</title>
+  <meta name="description" content="Every scan and manual entry or exit at every gate.">
+  <meta name="theme-color" content="#0a2b5c">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/admin.css">
+
+  <script type="module" src="/js/pages/admin-access-logs.js"></script>
+</head>
+<body class="admin-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="admin">
+    <div data-admin-nav></div>
+    <main id="main" class="admin-main" tabindex="-1" aria-busy="true" data-main>
+      <header class="admin-head">
+        <div>
+          <h1 class="admin-head__title">Access logs</h1>
+          <p class="admin-head__lead">Every pass scanned at every gate and every driver let in or out by hand, newest first.</p>
+        </div>
+      </header>
+      <div data-gate></div>
+      <div class="skeleton admin-skeleton" data-loading aria-hidden="true"></div>
+      <div data-content hidden>
+        <form class="admin-filters" aria-label="Filter access logs" data-filters>
+          <div class="field">
+            <label class="field__label" for="f-action">What happened</label>
+            <select class="input select" id="f-action" name="action" data-filter="action">
+            <option value="">Everything</option>
+            <option value="ENTRY">Entry scans</option>
+            <option value="EXIT">Exit scans</option>
+            <option value="OVERRIDE_ENTRY">Let in by hand</option>
+            <option value="OVERRIDE_EXIT">Let out by hand</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="f-success">Result</label>
+            <select class="input select" id="f-success" name="success" data-filter="success">
+            <option value="">Allowed and refused</option>
+            <option value="true">Allowed</option>
+            <option value="false">Refused</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="f-from">From</label>
+            <input class="input" id="f-from" name="from" type="date" data-filter="from">
+          </div>
+          <div class="field">
+            <label class="field__label" for="f-to">Until</label>
+            <input class="input" id="f-to" name="to" type="date" data-filter="to">
+          </div>
+        </form>
+        <ul class="admin-chips" role="list" aria-label="Filters from a link" data-chips hidden></ul>
+        <div class="admin-split" data-split>
+          <section class="admin-list" aria-label="Access log" data-list></section>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

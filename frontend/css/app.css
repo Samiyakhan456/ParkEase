@@ -74,6 +74,16 @@
   }
 }
 
+/* An admin's header has a sixth link (Admin): the gaps tighten so all six stay on one line
+   down to 1100 px, where the links move into the Menu panel. */
+.site-header--app .site-nav__link {
+  white-space: nowrap;
+}
+
+.site-header--app .site-nav__list:has(> [data-admin-only]:not([hidden])) {
+  gap: clamp(var(--space-5), 2.2vw, var(--space-7));
+}
+
 .site-nav__link[aria-current="page"] {
   color: var(--color-accent);
   text-decoration-color: currentColor;

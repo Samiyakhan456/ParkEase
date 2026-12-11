@@ -6,16 +6,18 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 9a of 9** (the account pages: forgot and reset password, phone verification and
+Status: **Gate 9b of 9** (the admin console under `/admin/`: users, hosts, listings with
+reported reviews, bookings, payments with late fees and payouts, disputes, risk flags, access
+logs, the audit log, settings and metrics, and "Report" under each review on a listing) on top
+of Gate 9a (the account pages: forgot and reset password, phone verification and
 the account page; cancelling from My bookings with the refund shown first; a header menu on
 narrower screens; and the eight host pages: dashboard, verification, listings, the listing
-editor, opening hours, bookings, gates and scanners, and access logs) on top of the Redis
+editor, opening hours, bookings, gates and scanners, and access logs), the Redis
 keys of spec 13, observability, Redis-degradation tests and the load test (Gate 8b), reviews,
 disputes, earnings and payouts, risk rules and the admin API (Gate 8a), late fees and notifications (Gate 7), QR entry passes
 and the gate scanner (Gate 6), payments through a mock provider (Gate 5), bookings and
 availability (Gate 4), map search and seed data (Gate 3), hosts and listings (Gate 2),
-accounts and roles (Gate 1), the scaffold and the landing page. The admin console is Gate 9b;
-the demo data, footer pages, diagrams and the Lighthouse and accessibility pass are Gate 9c. See `CLAUDE.md` for the gate checklist and
+accounts and roles (Gate 1), the scaffold and the landing page. The demo data, footer pages, diagrams and the Lighthouse and accessibility pass are Gate 9c. See `CLAUDE.md` for the gate checklist and
 `ParkEase_Technical_Specification.md` for the full specification.
 
 ## Stack
@@ -266,13 +268,20 @@ for payout, active bookings, occupancy now, live listings, latest bookings), ver
 editor (map pin, address search, photos, switching on and off), opening hours and blocked
 dates, bookings (with letting a driver in or out by hand), earnings, gates and scanners (a
 scanner's key is shown once), and access logs with filters. The guard's scanner is at
-`/scanner/`. Every page is plain HTML with one ES module, no framework and no build step
-(`docs/DECISIONS.md` F1-F8).
+`/scanner/`. Admins, under `/admin/`: the console described below. Every page is plain HTML
+with one ES module, no framework and no build step (`docs/DECISIONS.md` F1-F9).
 
-**Administration** (spec 8.15). Admins have an API (no pages until Gate 9b) to look up users,
-bookings with their history and payments with their ledger entries, change the platform
-settings (checked, audited per key, applied at once), read the audit log, and get the success
-metrics of spec 20.3 for any period of up to a year (D72, D73).
+**Administration** (spec 8.15). The admin console at `/admin/` (navy sidebar, light content;
+F9) has an overview of every queue and the last seven days, and pages to search, suspend and
+reactivate users; review hosts (documents, approve, reject, commission); moderate listings and
+reported reviews; look up bookings with their history and payments with their events and
+ledger entries; refund; retry or waive late fees; see payouts and pay hosts now; settle
+disputes (with a refund); review risk flags; inspect access logs (and let a driver in or out
+by hand); read the audit log; change the platform settings (checked, audited per key, applied
+at once); and see the success metrics of spec 20.3 for any period of up to a year with the
+busiest search areas of the last hour (D72, D73). Every action that the API audits asks for a
+reason. Make the first admin with `make create-admin`; an admin who signs in lands on the
+console.
 
 ## Layout
 
@@ -418,8 +427,7 @@ three were fixed (D78) and the run above, made after the fix, had no failed even
   refund call, which suits the mock; a provider that confirms refunds later by webhook would
   need that path (D49).
 - Late fees are charged to the driver's saved payment method through the mock provider only
-  (see the regulatory note above). Waiving or re-charging a fee is an admin API call; the admin
-  pages come in Gate 9b.
+  (see the regulatory note above).
 - Push notifications are a stub that only logs, and no notification uses push yet (D62).
   Host notifications other than payouts (new booking, cancellation, verification result,
   listing review) do not link to the host pages yet; opening one only marks it read.
@@ -442,15 +450,14 @@ three were fixed (D78) and the run above, made after the fix, had no failed even
 - The load test ran against the development server (one uvicorn process with `--reload`) on
   a laptop, with the load generator on the same machine; it measures the code, not a
   production deployment (D79).
-- Reviews can be reported through the API only; the button comes with the admin pages (Gate
-  9b). Admins use the API for disputes, payouts, risk flags and configuration until then.
 - The access token is kept in the browser's localStorage so tabs share it; the refresh token
   is an HttpOnly cookie (F4).
 - In this Colima setup the API's auto-reload did not pick up changed code during Gate 4;
   `docker compose restart api` (and `worker`) does.
-- There are no admin pages yet (Gate 9b; the API works, try it at `/docs`). The footer's
-  pages (about, FAQs, contact, terms, privacy, fees) come in Gate 9c and answer with a JSON
-  404 until then.
+- The footer's pages (about, FAQs, contact, terms, privacy, fees) come in Gate 9c and answer
+  with a JSON 404 until then.
+- The admin console's tables are for a desk: on a phone they scroll sideways inside their box.
+  Its lists page by 50; the host and listing queues have no total count (the API gives none).
 - The verification history on the host's page is built from the dates the profile keeps, so
   only the latest outcome shows (D83). "Occupancy now" is a snapshot of checked-in bookings
   over the spaces of live listings (D82).

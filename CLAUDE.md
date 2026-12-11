@@ -91,7 +91,9 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
   styles or event handlers (the CSP blocks them, `tests/unit/test_frontend_files.py` checks).
   New third-party files go in `frontend/vendor/` with their hash in its README.
   Reuse `js/ui.js` (elements, toasts, `confirmAction` dialogs, page states, status chips,
-  `scrollTable`) and, on host pages, `js/host.js`; site files are served `no-cache` (D81).
+  `scrollTable`) and, on host pages, `js/host.js`; on admin pages, `js/admin.js` (sidebar,
+  `createList` with a detail pane, filters kept in the address, `withReason` dialogs); site
+  files are served `no-cache` (D81).
 - Tests run against real PostgreSQL/PostGIS and Redis, never SQLite or mocks for anything with
   constraints, locks or geography. Rule tests carry the rule ID in their name.
   `tests/factories.py` creates users and bearer headers quickly.
@@ -109,7 +111,7 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
 | G7 | Penalties, notifications, scheduled jobs | Done (approved) |
 | G8a | Reviews, earnings/payouts, disputes, risk, admin API, metrics summary; rating, problem report, listing reviews and host earnings screens | Done (approved) |
 | G8b | Redis features, observability, Redis-degradation tests, load test | Done (approved) |
-| G9a | Account pages (forgot/reset password, verify phone, account), cancel with refund preview, shared UI module, the 8 host pages | Done (awaiting approval) |
-| G9b | Admin console (navy sidebar, light content) | Not started |
+| G9a | Account pages (forgot/reset password, verify phone, account), cancel with refund preview, shared UI module, the 8 host pages | Done (approved) |
+| G9b | Admin console (navy sidebar, light content), review Report button | Done (awaiting approval) |
 | G9c | Demo seed and `docs/DEMO.md`, footer pages, README diagrams, Lighthouse and accessibility pass, traceability complete | Not started |
 | G10 | Optional AI track | Not started |

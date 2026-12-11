@@ -840,8 +840,8 @@ change by the second, so storing them gains nothing. Pages and static files are 
 - **Reports and moderation (REV-F5, R4):** a signed-in user reports a review with a reason
   (reporting again returns the same report); admins list open reports (`GET
   /admin/review-reports`) and hide or restore a review with a reason, audited
-  (`review.hide`, `review.restore`), which settles its open reports. The report button is
-  API only for now; the admin screens are Gate 9.
+  (`review.hide`, `review.restore`), which settles its open reports. The report button on
+  the listing page and the admin screens came in Gate 9b (F9).
 - **Rate limits:** 20 reviews and 20 reports an hour per user; 120 review reads a minute per
   IP address.
 
@@ -1315,3 +1315,47 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
 - **Tables:** on narrow screens a table keeps a minimum width and scrolls sideways inside its
   box, with a soft shadow on the side that has more; the box takes keyboard focus so it can be
   scrolled with the arrow keys.
+
+### F9. Admin console (Gate 9b; owner's choices: "Navy sidebar, light content", extra areas "Inside related pages", "Report a review" included)
+- **Layout:** twelve pages under `/admin/` (spec 15.4): Overview, Users, Hosts, Listings,
+  Bookings, Payments, Disputes, Risk, Access logs, Audit log, Settings, Metrics. The site's
+  navy (not spec 15.2's `--slate`) colours a sidebar beside light content, as the owner chose.
+  Below 900 px the sidebar becomes a bar with a Menu button (Escape closes it, focus returns).
+  The pages share `js/admin.js` and `css/pages/admin.css`, plus `js/ui.js` and `js/host.js`.
+- **Who sees it:** the server checks every call (the `ADMIN` role, spec 3.2). The page only
+  decides what to show: a visitor who is not signed in goes to the sign-in page and returns,
+  a signed-in non-admin sees "This console is for admins". After signing in with no page to
+  return to, an admin lands on `/admin/`. Signed in, an admin's site header gains an Admin
+  link; the six header links stay on one line down to 1100 px. The sign-in page no longer
+  says "finish your booking" when the page that needed a sign-in was not a booking.
+- **Tables and detail panes:** each list is a dense table with filters kept in the address
+  bar (`?status=...`, `?id=...` reopens a row), so a filtered list or an open row can be
+  bookmarked or linked. A row opens a detail pane beside the list (above it on narrow screens)
+  with focus on its title; closing it returns focus to the row. Lists page by 50 ("Show
+  more"). Linked filters (a user's bookings, a booking's payments, a gate's scans) show as
+  removable chips.
+- **Actions:** every state-changing action asks first in a dialog. Where the API audits a
+  reason (suspend, reject, refund, waive, hide or keep up a review, settle a dispute, override
+  a scan), the dialog requires one and checks its length before sending. A refusal from the
+  server shows inside the dialog, with focus on the field it concerns (`error.field`, used by
+  `ui.js`). Amounts are typed in rupees and sent in paise; a refund dialog keeps one
+  Idempotency-Key, so a retry after a network failure cannot refund twice.
+- **Extra areas inside related pages** (owner's choice): late fees (retry, waive) and payouts
+  ("Pay hosts now") are tabs on Payments; reported reviews (hide, keep it up, show again) are
+  a tab on Listings; Metrics shows the busiest search areas of the last hour (spec 13 hot
+  zones, empty while Redis is down) with a link to search there. The overview shows a card per
+  queue (hosts, listings, disputes, risk flags, reported reviews, late fees needing attention,
+  failed payouts) linking to that filtered list, and the last seven days' figures.
+- **Settings:** grouped, in the units people use (minutes, hours, rupees, per cent), each with
+  its default and when it last changed. Only changed keys are sent; the confirm dialog lists
+  each change as "old → new"; "Use the default" clears one key.
+- **Documents:** a host's identity documents download through the API with the admin's token
+  (each download is audited), never by a public address.
+- **Report a review** (REV-F5, owner's choice): under each review on `listing.html`, a
+  signed-in visitor sees "Report", which asks for a reason of 3 to 300 characters. The server
+  refuses a report of your own review (shown in the dialog); a second report of the same review
+  returns the first. The button then reads "Reported".
+- **User search by id:** the admin user search also matches a whole user id, so links from
+  other pages (a booking's driver, an audit entry's actor) open that user.
+- The access-log action and reason labels moved from the host access-log page to `js/host.js`
+  so the admin access-log page uses the same words.

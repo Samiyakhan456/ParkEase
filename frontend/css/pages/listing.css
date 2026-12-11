@@ -491,3 +491,19 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* REV-F5: a signed-in visitor's way to report a review. */
+.review__actions {
+  margin: var(--space-1) 0 0;
+}
+
+.review__report {
+  min-height: 32px;
+  font-size: var(--text-sm);
+}
+
+.review__report[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  text-decoration: none;
+  cursor: default;
+}

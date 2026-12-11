@@ -1,0 +1,827 @@
+/*
+ * Admin console (spec 15.4; owner's choice at Gate 9: "Navy sidebar, light content").
+ * A deep-navy sidebar in the scanner page's #0a2b5c family, white content, the site's blue
+ * buttons and Exo 2. Below 900 px the sidebar becomes a top bar with a Menu button.
+ */
+
+.admin-page {
+  --admin-navy: #0a2b5c;
+  --admin-navy-strong: #071f45;
+  --admin-side-width: 248px;
+  background: var(--color-bg);
+}
+
+.admin {
+  display: grid;
+  grid-template-columns: var(--admin-side-width) minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* ---------- Sidebar ---------- */
+.admin-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  background: var(--admin-navy);
+  color: #fff;
+}
+
+.admin-side__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-5) var(--space-4);
+}
+
+.admin-side__brand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: #fff;
+  font-size: 1.3rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.admin-side__tag {
+  padding: 2px 8px;
+  border: 1px solid rgb(255 255 255 / 0.45);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.admin-side__brand:focus-visible,
+.admin-side__link:focus-visible,
+.admin-side__foot a:focus-visible,
+.admin-side__foot button:focus-visible,
+.admin-side__menu:focus-visible {
+  outline: var(--focus-width) solid #fff;
+  outline-offset: 2px;
+}
+
+.admin-side__menu {
+  display: none;
+  border-color: rgb(255 255 255 / 0.45);
+  background: transparent;
+  color: #fff;
+}
+
+/* The panel holds the links and the account box. On wide screens it is always shown, even
+   while js/menu.js has it "closed" (hidden), because the sidebar has room for it. */
+.admin-side__panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 0 var(--space-3) var(--space-5);
+}
+
+.admin-side__list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-side__link {
+  display: block;
+  padding: 9px var(--space-3);
+  border-radius: 8px;
+  color: rgb(255 255 255 / 0.84);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.admin-side__link:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+}
+
+.admin-side__link[aria-current="page"] {
+  background: rgb(255 255 255 / 0.16);
+  box-shadow: inset 3px 0 0 #8cc2ff;
+  color: #fff;
+  font-weight: 600;
+}
+
+.admin-side__foot {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding: var(--space-5) var(--space-3) 0;
+  border-top: 1px solid rgb(255 255 255 / 0.14);
+  font-size: var(--text-sm);
+}
+
+.admin-side__who {
+  margin: 0 0 var(--space-1);
+  color: rgb(255 255 255 / 0.72);
+}
+
+.admin-side__who strong {
+  display: block;
+  color: #fff;
+  font-weight: 600;
+}
+
+.admin-side__foot a,
+.admin-side__foot button {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #cfe4ff;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.admin-side__foot a:hover,
+.admin-side__foot button:hover {
+  color: #fff;
+}
+
+/* On wide screens the sidebar always shows its links: the Menu button (and the hidden attribute
+   it toggles) only matters below 900px. This must beat app.css's `[hidden] { display: none
+   !important }`, hence !important with a more specific selector. */
+@media (min-width: 900px) {
+  .admin-side__panel[hidden] {
+    display: flex !important;
+  }
+}
+
+@media (max-width: 899px) {
+  .admin {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .admin-side {
+    z-index: 30;
+    height: auto;
+    overflow: visible;
+  }
+
+  .admin-side__bar {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .admin-side__menu {
+    display: inline-flex;
+  }
+
+  .admin-side__panel {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    max-height: calc(100dvh - 64px);
+    overflow-y: auto;
+    padding: var(--space-2) var(--space-4) var(--space-5);
+    background: var(--admin-navy);
+    box-shadow: 0 16px 32px rgb(7 31 69 / 0.35);
+  }
+}
+
+/* ---------- Content ---------- */
+.admin-main {
+  min-width: 0;
+  padding: var(--space-6) clamp(16px, 3vw, 40px) var(--space-8);
+}
+
+.admin-main:focus {
+  outline: none;
+}
+
+.admin-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.admin-head__title {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.4vw, 1.875rem);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.admin-head__lead {
+  max-width: 68ch;
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-muted);
+}
+
+.admin-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.admin-skeleton {
+  height: 320px;
+}
+
+/* Tabs: links between the views of one page (Payments | Late fees | Payouts). */
+.admin-tabs {
+  margin-bottom: var(--space-5);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.admin-tabs__list {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.admin-tabs__link {
+  display: block;
+  padding: var(--space-3) var(--space-3);
+  border-bottom: 3px solid transparent;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.admin-tabs__link:hover {
+  color: var(--color-text);
+}
+
+.admin-tabs__link[aria-current="page"] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.admin-tabs__link:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: -3px;
+}
+
+/* Filters above a table. */
+.admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+/* Each filter is as wide as its longest option (at least 190px), so no choice is cut off. */
+.admin-filters .field {
+  flex: 0 1 auto;
+  min-width: min(100%, 190px);
+  max-width: 100%;
+  margin: 0;
+}
+
+.admin-filters .field--wide {
+  flex-basis: 300px;
+}
+
+.admin-filters__actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* Filters that came from a link (a user's bookings): a chip with a way to drop it. */
+.admin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.admin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+}
+
+.admin-chip button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.admin-chip button:hover {
+  background: rgb(var(--color-text-rgb) / 0.08);
+  color: var(--color-text);
+}
+
+.admin-chip button:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* ---------- A list with a detail pane ---------- */
+.admin-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.admin-count {
+  min-height: 1.5em;
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.admin-count:focus {
+  outline: none;
+}
+
+.admin-more {
+  margin-top: var(--space-4);
+  text-align: center;
+}
+
+.admin-pane {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.admin-pane__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.admin-pane__title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.admin-pane__title:focus {
+  outline: none;
+}
+
+.admin-pane__title:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.admin-pane__close {
+  flex: none;
+}
+
+.admin-pane__body {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+
+/* Wide screens: the pane sits beside the list and stays in view while the list scrolls.
+   Narrower: it comes first, above the list, so opening a row shows it at once. */
+@media (min-width: 1200px) {
+  .admin-split--open {
+    grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
+  }
+
+  .admin-split--open .admin-pane {
+    position: sticky;
+    top: var(--space-4);
+    max-height: calc(100dvh - 2 * var(--space-4));
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 1199px) {
+  .admin-pane {
+    order: -1;
+  }
+}
+
+.admin-block {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.admin-block__title {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.admin-block__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Facts in the pane: a term and its value on one line where they fit. */
+.facts {
+  display: grid;
+  grid-template-columns: minmax(110px, 38%) minmax(0, 1fr);
+  gap: 6px var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.facts dt {
+  color: var(--color-text-muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.admin-actions .button {
+  min-height: 40px;
+}
+
+.admin-note {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: 8px;
+  background: #eef3f8;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.admin-note--warning {
+  background: #fff4e5;
+  color: #6b3a00;
+}
+
+/* JSON from the audit log and risk flags, shown as text. */
+.json-block {
+  max-height: 320px;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border-radius: 8px;
+  background: #f1f5f9;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Small tables inside the pane (status history, ledger). */
+.mini-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+}
+
+.mini-table th,
+.mini-table td {
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--color-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.mini-table th {
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.mini-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A button in a row (Download) keeps its 44px target without pushing the row's text down. */
+.mini-table td:has(> .text-button) {
+  padding-top: 0;
+  padding-bottom: 0;
+  vertical-align: middle;
+}
+
+.mini-table tr:has(.text-button) td {
+  vertical-align: middle;
+}
+
+/* The row whose detail is open. */
+.data-table tbody tr[aria-current="true"] {
+  background: rgb(var(--color-accent-rgb) / 0.08);
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+.data-table--dense th,
+.data-table--dense td {
+  padding: 9px 12px;
+}
+
+.row-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--color-accent-rgb) / 0.35);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.row-open:hover {
+  color: var(--color-accent-strong);
+  text-decoration-color: currentColor;
+}
+
+.row-open:focus-visible {
+  border-radius: 2px;
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.data-table .sub {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.data-table .ref {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.data-table .nowrap {
+  white-space: nowrap;
+}
+
+/* ---------- Overview and metrics ---------- */
+.admin-section {
+  margin-bottom: var(--space-6);
+}
+
+.admin-section__title {
+  margin: 0 0 var(--space-3);
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.admin-section__text {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.queue-cards,
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-card {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  height: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: inherit;
+  text-decoration: none;
+  box-shadow: var(--shadow-card);
+}
+
+.queue-card:hover {
+  border-color: rgb(var(--color-accent-rgb) / 0.5);
+}
+
+.queue-card:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.queue-card__count {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-card--due .queue-card__count {
+  color: var(--color-accent);
+}
+
+.queue-card__label {
+  font-weight: 600;
+}
+
+.queue-card__hint {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.figure {
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.figure__label {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.figure__value {
+  margin: var(--space-1) 0 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.figure__note {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* ---------- Settings ---------- */
+.config-form {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 920px;
+}
+
+.config-group {
+  margin: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.config-group legend {
+  padding: 0 var(--space-2);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.config-group__text {
+  margin: 0 0 var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.config-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: var(--space-4);
+}
+
+.config-fields .field {
+  margin: 0;
+}
+
+.config-meta {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.config-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  background: var(--color-bg);
+}
+
+/* Chips for admin statuses not used elsewhere. */
+.status-chip--active,
+.status-chip--captured,
+.status-chip--collected,
+.status-chip--resolved-ok {
+  border-color: #136c3a;
+  color: #136c3a;
+}
+
+.status-chip--open,
+.status-chip--pending-collection,
+.status-chip--processing {
+  color: #8a4b00;
+}
+
+.status-chip--deactivated,
+.status-chip--dismissed,
+.status-chip--reviewed,
+.status-chip--waived,
+.status-chip--resolved,
+.status-chip--hidden {
+  color: var(--color-text-muted);
+}
+
+.status-chip--actioned,
+.status-chip--refunded,
+.status-chip--partially-refunded {
+  color: var(--color-accent);
+}
+
+/* ---------- Listing detail: map and photos ---------- */
+.admin-map {
+  height: 200px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.admin-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-photos img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--color-line);
+}
+
+.admin-quote {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--color-line);
+  background: var(--color-bg);
+  white-space: pre-line;
+}
+
+/* The changes a settings save will make, listed in its confirm dialog. */
+.admin-change-list {
+  margin: 0 0 var(--space-3);
+  padding-left: 1.2em;
+  font-size: var(--text-sm);
+}
+
+.admin-change-list li + li {
+  margin-top: var(--space-1);
+}

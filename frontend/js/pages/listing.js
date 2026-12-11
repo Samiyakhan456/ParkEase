@@ -2,16 +2,19 @@
 // space), details, features, prices, a small map and the booking panel (js/booking-panel.js).
 // A search with a time window passes start, end, booking_type and vehicle_type along.
 // Below the map: the listing's rating, how many reviews gave each number of stars, and the
-// reviews themselves, newest first, with each reviewer's first name (REV-F3).
-import { apiGet } from '../api.js';
+// reviews themselves, newest first, with each reviewer's first name (REV-F3). A signed-in
+// visitor can report a review to the ParkEase team, with a reason (REV-F5).
+import { apiAuthed, apiGet } from '../api.js';
 import { spaceArt } from '../art.js';
 import { initBookingPanel } from '../booking-panel.js';
 import {
   FEATURE_LABELS, TYPE_LABELS, VEHICLE_LABELS, formatPaise, offeredRates, plural,
 } from '../format.js';
 import { initLayout } from '../layout.js';
+import { signedInUser } from '../auth.js';
 import { createMap, placePin } from '../map.js';
 import { formatDate } from '../time.js';
+import { confirmAction, toast } from '../ui.js';
 
 initLayout();
 
@@ -117,7 +120,34 @@ function reviewItem(review) {
   head.append(stars, element('span', 'review__author', review.author), date);
   item.append(head);
   if (review.comment) item.append(element('p', 'review__comment', review.comment));
+  if (signedInUser()) item.append(reportControl(review));
   return item;
+}
+
+// REV-F5: the server refuses a report of your own review (403), shown inside the dialog.
+function reportControl(review) {
+  const line = element('p', 'review__actions');
+  const button = element('button', 'text-button review__report', 'Report');
+  button.type = 'button';
+  button.setAttribute('aria-label', `Report the review by ${review.author}`);
+  button.addEventListener('click', async () => {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    const sent = await confirmAction({
+      title: 'Report this review?',
+      text: 'Tell the ParkEase team what is wrong with it: offensive, untrue, or not about this space. They read every report and can hide a review.',
+      confirmLabel: 'Report',
+      reason: { label: 'What is wrong with it', hint: 'At least 3 characters.', minLength: 3, maxLength: 300 },
+      onConfirm: (reason) => apiAuthed('POST', `/reviews/${encodeURIComponent(review.id)}/report`, { body: { reason } }),
+    });
+    if (!sent) return;
+    toast('Thanks. The ParkEase team will look at it.');
+    // Stays focusable so keyboard users keep their place.
+    button.textContent = 'Reported';
+    button.setAttribute('aria-disabled', 'true');
+    button.setAttribute('aria-label', `You reported the review by ${review.author}`);
+  });
+  line.append(button);
+  return line;
 }
 
 function renderSummary(page) {

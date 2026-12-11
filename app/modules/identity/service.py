@@ -11,7 +11,7 @@ import hmac
 import secrets
 import uuid
 from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -626,7 +626,8 @@ def list_users(
     offset: int,
 ) -> AdminUserPage:
     """Users by status and role; `query` matches part of the name, email or phone (case
-    ignored). Newest first."""
+    ignored), or is a user's whole id (so the admin console can link to a user). Newest
+    first."""
     conditions: list[ColumnElement[bool]] = []
     if status is not None:
         conditions.append(User.status == status)
@@ -636,9 +637,14 @@ def list_users(
         )
     if query:
         pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        conditions.append(
-            or_(User.name.ilike(pattern), User.email.ilike(pattern), User.phone.ilike(pattern))
-        )
+        matches: list[ColumnElement[bool]] = [
+            User.name.ilike(pattern),
+            User.email.ilike(pattern),
+            User.phone.ilike(pattern),
+        ]
+        with suppress(ValueError):  # not an id: the text matches alone
+            matches.append(User.id == uuid.UUID(query.strip()))
+        conditions.append(or_(*matches))
     total = session.scalar(select(func.count()).select_from(User).where(*conditions)) or 0
     users = session.execute(
         select(User)

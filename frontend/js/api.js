@@ -43,10 +43,9 @@ function buildUrl(path, params) {
   return url;
 }
 
-async function send(url, init) {
-  let response;
+async function request(url, init) {
   try {
-    response = await fetch(url, { ...init, credentials: 'same-origin' });
+    return await fetch(url, { ...init, credentials: 'same-origin' });
   } catch (error) {
     if (error.name === 'AbortError') throw error;
     throw new ApiError({
@@ -55,22 +54,28 @@ async function send(url, init) {
       status: 0,
     });
   }
+}
+
+function failure(response, body) {
+  const error = body && body.error ? body.error : {};
+  return new ApiError({
+    code: error.code || 'UNEXPECTED_ERROR',
+    message: error.message || `Something went wrong (${response.status}). Please try again.`,
+    status: response.status,
+    details: error.details || {},
+    requestId: error.request_id || response.headers.get('X-Request-ID'),
+  });
+}
+
+async function send(url, init) {
+  const response = await request(url, init);
   let body = null;
   try {
     body = await response.json();
   } catch {
     body = null;
   }
-  if (!response.ok) {
-    const error = body && body.error ? body.error : {};
-    throw new ApiError({
-      code: error.code || 'UNEXPECTED_ERROR',
-      message: error.message || `Something went wrong (${response.status}). Please try again.`,
-      status: response.status,
-      details: error.details || {},
-      requestId: error.request_id || response.headers.get('X-Request-ID'),
-    });
-  }
+  if (!response.ok) throw failure(response, body);
   return body;
 }
 
@@ -134,4 +139,34 @@ export function newIdempotencyKey() {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// A signed-in file download, such as an admin opening a host's document (audited by the
+// server). Resolves with the file as a Blob and the name the server gave it.
+export async function apiDownload(path) {
+  let token = await accessToken();
+  if (!token) throw signInNeeded();
+  const attempt = async (bearer) => {
+    const response = await request(buildUrl(path, {}), { headers: { Authorization: `Bearer ${bearer}` } });
+    if (!response.ok) {
+      let body = null;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
+      throw failure(response, body);
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const named = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+    return { blob: await response.blob(), filename: named ? decodeURIComponent(named[1]) : 'document' };
+  };
+  try {
+    return await attempt(token);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) throw error;
+    token = await refreshAccessToken(token);
+    if (!token) throw signInNeeded();
+    return attempt(token);
+  }
 }

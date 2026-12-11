@@ -26,6 +26,7 @@ const HEADER = `
         <li><a class="site-nav__link" href="/host/dashboard.html" data-nav="host">Host a space</a></li>
         <li><a class="site-nav__link" href="/#how-it-works">How it works</a></li>
         <li data-signed-in hidden><a class="site-nav__link" href="/account.html" data-nav="account">Account</a></li>
+        <li data-admin-only hidden><a class="site-nav__link" href="/admin/" data-nav="admin">Admin</a></li>
       </ul>
     </nav>
     <div class="site-header__actions">
@@ -58,6 +59,7 @@ const HEADER = `
         <li><a class="site-menu__link" href="/host/dashboard.html" data-nav="host">Host a space</a></li>
         <li><a class="site-menu__link" href="/#how-it-works">How it works</a></li>
         <li data-signed-in hidden><a class="site-menu__link" href="/account.html" data-nav="account">Account</a></li>
+        <li data-admin-only hidden><a class="site-menu__link" href="/admin/" data-nav="admin">Admin</a></li>
         <li><a class="site-menu__link" href="/login.html" data-account-menu>Log in</a></li>
       </ul>
     </nav>
@@ -107,6 +109,10 @@ function accountControl(header, current) {
     return;
   }
   for (const item of header.querySelectorAll('[data-signed-in]')) item.hidden = false;
+  // Only a convenience: the console itself asks the server (spec 3.2).
+  if ((signedInUser().roles || []).includes('ADMIN')) {
+    for (const item of header.querySelectorAll('[data-admin-only]')) item.hidden = false;
+  }
   links[0].replaceWith(logOutButton('pill-button site-header__logout'));
   links[1].replaceWith(logOutButton('site-menu__link'));
 }

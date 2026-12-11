@@ -5,7 +5,8 @@
 import { apiAuthed } from '../api.js';
 import { plural } from '../format.js';
 import {
-  allMyListings, initHostPage, listingOptions, loadFailed, loadHost, notAHost, overrideAccess,
+  ACCESS_ACTIONS, ACCESS_REASONS, allMyListings, initHostPage, listingOptions, loadFailed, loadHost,
+  notAHost, overrideAccess,
 } from '../host.js';
 import { bookingReference } from '../pass.js';
 import { formatDateTime, fromLocalValue } from '../time.js';
@@ -15,23 +16,6 @@ initHostPage('access-logs');
 
 const PAGE_SIZE = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const ACTIONS = {
-  ENTRY: 'Entry scan',
-  EXIT: 'Exit scan',
-  OVERRIDE_ENTRY: 'Let in by hand',
-  OVERRIDE_EXIT: 'Let out by hand',
-};
-const REASONS = {
-  INVALID_SIGNATURE: 'Not a ParkEase pass',
-  EXPIRED_QR: 'Pass has expired',
-  BOOKING_NOT_CONFIRMED: 'Booking not paid, or cancelled',
-  ALREADY_CHECKED_IN: 'Already inside',
-  NOT_CHECKED_IN: 'Never came in',
-  BOOKING_NOT_FOUND: 'Booking not found here',
-  QR_REVOKED: 'Pass was cancelled',
-  INVALID_ACCESS_WINDOW: 'Outside the booking time',
-  DUPLICATE_REQUEST: 'Same scan sent twice',
-};
 
 const $ = (selector) => document.querySelector(selector);
 const dom = {
@@ -93,7 +77,7 @@ function row(entry) {
   );
   const result = element('td');
   result.append(entry.success ? statusChip('confirmed', 'Allowed') : statusChip('failed', 'Refused'));
-  if (entry.reason) result.append(element('span', 'data-table__sub', REASONS[entry.reason] || entry.reason));
+  if (entry.reason) result.append(element('span', 'data-table__sub', ACCESS_REASONS[entry.reason] || entry.reason));
   if (entry.override_reason) result.append(element('span', 'data-table__sub', `Reason: ${entry.override_reason}`));
   const actions = element('td');
   const button = overrideButton(entry);
@@ -105,7 +89,7 @@ function row(entry) {
   tr.append(
     when,
     where,
-    element('td', '', ACTIONS[entry.action] || entry.action),
+    element('td', '', ACCESS_ACTIONS[entry.action] || entry.action),
     result,
     element('td', 'nowrap', entry.booking_id ? bookingReference(entry.booking_id) : '–'),
     actions,

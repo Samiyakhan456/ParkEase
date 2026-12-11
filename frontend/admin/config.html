@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings | ParkEase admin</title>
+  <meta name="description" content="Platform settings: booking holds, commission, cancellation, late fees, payouts and risk rules.">
+  <meta name="theme-color" content="#0a2b5c">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/admin.css">
+
+  <script type="module" src="/js/pages/admin-config.js"></script>
+</head>
+<body class="admin-page">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="admin">
+    <div data-admin-nav></div>
+    <main id="main" class="admin-main" tabindex="-1" aria-busy="true" data-main>
+      <header class="admin-head">
+        <div>
+          <h1 class="admin-head__title">Settings</h1>
+          <p class="admin-head__lead">Changes apply to the next booking at once; existing bookings keep the terms they were made with. Every change is audited.</p>
+        </div>
+      </header>
+      <div data-gate></div>
+      <div class="skeleton admin-skeleton" data-loading aria-hidden="true"></div>
+      <div data-content hidden>
+        <form class="config-form" novalidate data-config-form></form>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
