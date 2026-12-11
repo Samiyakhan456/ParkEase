@@ -10,8 +10,8 @@ exists if and only if the operation committed:
     commits (then it gets the stored response) or rolls back (then it runs itself);
   * a failed operation (an error response) leaves no key behind, so the client may retry.
 
-Keys expire after 24 hours (spec 13). Redis may front this table in Gate 8; the table stays
-authoritative.
+Keys expire after 24 hours (spec 13); the worker deletes expired ones (`purge_expired`). Redis
+may front this table in Gate 8; the table stays authoritative.
 """
 
 import hashlib
@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import DateTime, Index, Text, func, select, update
+from sqlalchemy import DateTime, Index, Text, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -126,3 +126,25 @@ def finish(session: Session, scope: str, key: str, status_code: int, body: dict[
         .where(IdempotencyRecord.scope == scope, IdempotencyRecord.key == key)
         .values(response_code=status_code, response_body=body)
     )
+
+
+def purge_expired(session: Session, *, batch: int = 1000) -> int:
+    """The clean-up job: delete expired keys, a batch at a time. A request that is reusing an
+    expired key holds its row lock, so locked rows are skipped. Returns how many were
+    deleted."""
+    rows = session.execute(
+        select(IdempotencyRecord.scope, IdempotencyRecord.key)
+        .where(IdempotencyRecord.expires_at <= clock.now())
+        .limit(batch)
+        .with_for_update(skip_locked=True)
+    ).all()
+    if not rows:
+        return 0
+    session.execute(
+        delete(IdempotencyRecord).where(
+            tuple_(IdempotencyRecord.scope, IdempotencyRecord.key).in_(
+                [(row.scope, row.key) for row in rows]
+            )
+        )
+    )
+    return len(rows)

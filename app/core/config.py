@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     # often it reconciles captured payments whose booking was not confirmed.
     refund_interval_seconds: float = Field(10.0, gt=0)
     payment_reconcile_interval_seconds: float = Field(60.0, gt=0)
+    # Gate 7: how often the worker charges due late fees, sends queued email/SMS
+    # notifications, looks for bookings starting soon or overstaying, and deletes expired
+    # idempotency keys.
+    penalty_interval_seconds: float = Field(30.0, gt=0)
+    notification_interval_seconds: float = Field(5.0, gt=0)
+    schedule_interval_seconds: float = Field(60.0, gt=0)
+    idempotency_purge_interval_seconds: float = Field(3600.0, gt=0)
 
     # Payments (spec 11). Only the mock provider exists (DECISIONS D46); its webhooks are
     # signed with MOCK_WEBHOOK_SECRET. Under capture_on_success a booking is confirmed when

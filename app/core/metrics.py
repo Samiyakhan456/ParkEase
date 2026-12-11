@@ -36,3 +36,9 @@ ACCESS_SCANS = Counter(
     "reason (successful QR scans and failed access attempts, spec 20.3).",
     ["action", "result"],
 )
+
+NOTIFICATIONS_SENT = Counter(
+    "parkease_notifications_total",
+    "Email, SMS and push notifications by channel and outcome: sent, retry, failed.",
+    ["channel", "outcome"],
+)

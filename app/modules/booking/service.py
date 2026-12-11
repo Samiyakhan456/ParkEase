@@ -23,6 +23,7 @@ expired is revived if a space is still free, DECISIONS D47) or `fail_from_paymen
 """
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -70,6 +71,7 @@ log = get_logger("app.booking")
 BOOKING_CREATED = "booking.created"
 BOOKING_CANCELLED = "booking.cancelled"  # carries refund_paise, which the Payment module pays
 BOOKING_CONFIRMED = "booking.confirmed"  # Access issues the QR pass
+BOOKING_CHECKED_IN = "booking.checked_in"  # the driver entered
 BOOKING_COMPLETED = "booking.completed"  # carries late_fee_paise; Payment releases the earnings
 NEVER_CONFIRMED = frozenset({"PENDING", "FAILED", "EXPIRED"})
 IDEMPOTENCY_SCOPE = "booking.create"
@@ -127,6 +129,8 @@ class PaymentTerms:
     commission_bps: int
     reserved_until: datetime | None
     payment_id: uuid.UUID | None
+    # The host's share of a late fee, as agreed when the booking was made (PEN-R3).
+    penalty_host_share_bps: int = DEFAULTS.penalty_host_share_bps
 
 
 @dataclass(frozen=True)
@@ -151,6 +155,23 @@ class AccessBooking:
     @property
     def entry_opens(self) -> datetime:
         return self.start_time - timedelta(minutes=self.entry_early_minutes)
+
+
+@dataclass(frozen=True)
+class NoticeBooking:
+    """What the Notification module needs to know about a booking (spec 8.13)."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    listing_id: uuid.UUID
+    status: str
+    start_time: datetime
+    end_time: datetime
+    amount_paise: int
+    late_fee_paise: int
+    grace_minutes: int
+    block_minutes: int
+    fee_per_block_paise: int
 
 
 @dataclass(frozen=True)
@@ -336,6 +357,9 @@ def _response(booking: Booking, card: ListingCard | None, now: datetime) -> Book
             refund_for(booking, now) if booking.status in CANCELLABLE else None
         ),
         payment_id=booking.payment_intent_id,
+        checked_in_at=booking.checked_in_at,
+        checked_out_at=booking.checked_out_at,
+        late_fee_paise=booking.late_fee_paise,
         cancel_reason=booking.cancel_reason,
         cancelled_at=booking.cancelled_at,
         created_at=booking.created_at,
@@ -844,6 +868,9 @@ def payment_terms(session: Session, booking_id: uuid.UUID) -> PaymentTerms:
         commission_bps=int(snapshot["commission_bps"]),
         reserved_until=booking.reserved_until,
         payment_id=booking.payment_intent_id,
+        penalty_host_share_bps=int(
+            snapshot.get("penalty_host_share_bps", DEFAULTS.penalty_host_share_bps)
+        ),
     )
 
 
@@ -1175,6 +1202,70 @@ def availability(
 
 
 # ---------- for other modules ----------
+
+
+def _notice(booking: Booking) -> NoticeBooking:
+    policy = booking.pricing_snapshot.get("penalty_policy") or DEFAULTS.penalty_policy.model_dump()
+    return NoticeBooking(
+        id=booking.id,
+        user_id=booking.user_id,
+        listing_id=booking.spot_id,
+        status=booking.status,
+        start_time=booking.start_time,
+        end_time=booking.end_time,
+        amount_paise=booking.amount_paise,
+        late_fee_paise=booking.late_fee_paise,
+        grace_minutes=int(policy["grace_minutes"]),
+        block_minutes=int(policy["block_minutes"]),
+        fee_per_block_paise=int(policy["fee_per_block_paise"]),
+    )
+
+
+def notice_bookings(
+    session: Session, booking_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, NoticeBooking]:
+    """Bookings by id, for notifications."""
+    if not booking_ids:
+        return {}
+    bookings = session.execute(select(Booking).where(Booking.id.in_(list(booking_ids))))
+    return {booking.id: _notice(booking) for booking in bookings.scalars()}
+
+
+def starting_between(
+    session: Session, after: datetime, until: datetime, *, limit: int = 500
+) -> list[NoticeBooking]:
+    """Confirmed bookings that start in (after, until]: the "starting soon" job (spec 8.13)."""
+    bookings = session.execute(
+        select(Booking)
+        .where(
+            Booking.status == "CONFIRMED",
+            Booking.start_time > after,
+            Booking.start_time <= until,
+        )
+        .order_by(Booking.start_time, Booking.id)
+        .limit(limit)
+    ).scalars()
+    return [_notice(booking) for booking in bookings]
+
+
+def overstaying(session: Session, now: datetime, *, limit: int = 500) -> list[NoticeBooking]:
+    """Checked-in bookings past their end and their grace period (`now > end + grace`, spec
+    8.13), with each booking's own grace period from its snapshot (PEN-R3)."""
+    grace = func.coalesce(
+        Booking.pricing_snapshot["penalty_policy"]["grace_minutes"].as_integer(),
+        DEFAULTS.penalty_policy.grace_minutes,
+    )
+    bookings = session.execute(
+        select(Booking)
+        .where(
+            Booking.status == "CHECKED_IN",
+            Booking.end_time < now,
+            Booking.end_time + func.make_interval(0, 0, 0, 0, 0, grace) < now,
+        )
+        .order_by(Booking.end_time, Booking.id)
+        .limit(limit)
+    ).scalars()
+    return [_notice(booking) for booking in bookings]
 
 
 def holding_windows(session: Session, spot_id: uuid.UUID) -> list[HeldWindow]:

@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core import outbox
@@ -53,8 +54,8 @@ def test_run_dispatches_pending_events_and_returns_once_stop_is_set(
         assert session.query(OutboxEvent).one().status == "DONE"
 
 
-def test_default_registry_has_no_handlers_yet() -> None:
-    # Gate 1 ships the dispatcher; Notification and Risk register handlers in later gates.
+def test_events_nobody_handles_yet_have_no_handlers() -> None:
+    # The Risk module (Gate 8) registers handlers for identity events.
     assert build_registry().handlers_for("identity.user_registered") == []
 
 
@@ -63,11 +64,26 @@ def test_listing_deactivation_reaches_the_booking_module_LIST_R4() -> None:
     assert booking_handlers._listing_deactivated in handlers  # beside the geo cache handler
 
 
-def test_bookings_reach_the_access_and_payment_modules_QR_F1() -> None:
+def test_bookings_reach_the_access_payment_and_notification_modules_QR_F1() -> None:
     registry = build_registry(qr_active_kid="k7")
-    assert len(registry.handlers_for("booking.confirmed")) == 1  # the pass is issued
-    assert len(registry.handlers_for("booking.cancelled")) == 2  # refund, and pass revoked
-    assert len(registry.handlers_for("booking.completed")) == 1  # earnings released
+    # The pass is issued; the driver and the host are told.
+    assert len(registry.handlers_for("booking.confirmed")) == 2
+    # Refund, pass revoked; the driver and the host are told.
+    assert len(registry.handlers_for("booking.cancelled")) == 3
+    # Earnings released and any late fee opened; the driver is told.
+    assert len(registry.handlers_for("booking.completed")) == 2
+    for topic in (
+        "booking.checked_in",
+        "payment.failed",
+        "payment.refunded",
+        "payment.penalty_charged",
+        "payment.penalty_failed",
+        "payment.penalty_waived",
+        "host.verified",
+        "host.rejected",
+        "listing.moderated",
+    ):
+        assert registry.handlers_for(topic), topic  # NOTIF-R1: notifications come from events
 
 
 def test_the_worker_schedules_reservation_expiry_BOOK_F10() -> None:
@@ -76,12 +92,21 @@ def test_the_worker_schedules_reservation_expiry_BOOK_F10() -> None:
             hold_expiry_interval_seconds=12.5,
             refund_interval_seconds=7,
             payment_reconcile_interval_seconds=45,
+            penalty_interval_seconds=20,
+            notification_interval_seconds=3,
+            schedule_interval_seconds=50,
+            idempotency_purge_interval_seconds=900,
         )
     )
     assert [(job.name, job.interval_seconds) for job in jobs] == [
         ("booking.expire_holds", 12.5),
         ("payment.process_refunds", 7),  # spec 11.4
         ("payment.reconcile", 45),  # spec 11.3 step 7
+        ("payment.collect_penalties", 20),  # spec 11.5, PEN-R6
+        ("notification.send", 3),  # NOTIF-R1
+        ("notification.starting_soon", 50),  # spec 8.13
+        ("notification.overstays", 50),  # spec 8.13
+        ("idempotency.purge_expired", 900),  # spec 13, DECISIONS D38
     ]
 
 
@@ -171,3 +196,33 @@ def test_worker_process_exits_cleanly_on_sigterm(database_url: str) -> None:
     assert '"event": "worker.stopping"' in output
     assert '"signal": "SIGTERM"' in output
     assert '"event": "worker.stopped"' in output
+
+
+def test_expired_idempotency_keys_are_purged_D38(
+    session_factory: sessionmaker[Session], frozen_clock: datetime
+) -> None:
+    from app.core import idempotency
+    from app.core.idempotency import IdempotencyRecord
+
+    with session_factory() as session:
+        for key, expires in (("old", -1), ("edge", 0), ("live", 1)):
+            session.add(
+                IdempotencyRecord(
+                    scope="booking.create:test",
+                    key=f"key-{key}-0000",
+                    request_hash="hash",
+                    response_code=201,
+                    response_body={},
+                    expires_at=frozen_clock + timedelta(seconds=expires),
+                )
+            )
+        session.commit()
+    with session_factory() as session:
+        assert idempotency.purge_expired(session, batch=1) == 1  # a batch at a time
+        session.commit()
+    with session_factory() as session:
+        assert idempotency.purge_expired(session) == 1
+        assert idempotency.purge_expired(session) == 0
+        session.commit()
+        left = session.scalars(select(IdempotencyRecord.key)).all()
+    assert left == ["key-live-0000"]

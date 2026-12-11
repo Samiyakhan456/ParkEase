@@ -3,7 +3,9 @@
 Runs the outbox dispatcher (spec 6.4): claims due events with SKIP LOCKED, so several workers
 can run side by side, and on SIGTERM/SIGINT finishes the event in flight before exiting
 (spec 16.2). Periodic jobs run between batches: reservation expiry (AVAIL-R4), refund
-payouts and payment reconciliation (spec 11.3/11.4), the scheduled jobs of Gate 7 later.
+payouts and payment reconciliation (spec 11.3/11.4), late-fee collection (spec 11.5),
+notification sending, the "starting soon" and overstay notices (spec 8.13), and the clean-up
+of expired idempotency keys (spec 13).
 """
 
 import signal
@@ -11,10 +13,12 @@ import threading
 from functools import partial
 from types import FrameType
 
+from app.core import idempotency
 from app.core.config import Settings, get_settings
 from app.core.db import make_engine, make_session_factory
 from app.core.jobs import PeriodicJob
 from app.core.logging import configure_logging, get_logger
+from app.core.messaging import Messenger, make_messenger
 from app.core.outbox import HandlerRegistry, OutboxDispatcher
 from app.core.redis import make_redis
 from app.modules.access import handlers as access_handlers
@@ -23,6 +27,9 @@ from app.modules.booking import service as booking_service
 from app.modules.geo import handlers as geo_handlers
 from app.modules.geo.cache import GeoCache
 from app.modules.listing import handlers as listing_handlers
+from app.modules.notification import handlers as notification_handlers
+from app.modules.notification import service as notification_service
+from app.modules.notification.channels import Channels, LogPushSender
 from app.modules.payment import handlers as payment_handlers
 from app.modules.payment import service as payment_service
 from app.modules.payment.providers import make_payment_provider
@@ -41,12 +48,18 @@ def build_registry(
     booking_handlers.register(registry)
     payment_handlers.register(registry)
     access_handlers.register(registry, qr_active_kid)
+    notification_handlers.register(registry)
     geo_handlers.register(registry, geo_cache or GeoCache(None, nearby_ttl_seconds=60))
     return registry
 
 
-def build_jobs(settings: Settings) -> list[PeriodicJob]:
+def build_jobs(settings: Settings, messenger: Messenger | None = None) -> list[PeriodicJob]:
     provider = make_payment_provider(settings)
+    channels = Channels(
+        messenger=messenger or make_messenger(settings),
+        push=LogPushSender(),
+        public_base_url=settings.public_base_url,
+    )
     return [
         PeriodicJob(
             "booking.expire_holds",
@@ -62,6 +75,31 @@ def build_jobs(settings: Settings) -> list[PeriodicJob]:
             "payment.reconcile",
             settings.payment_reconcile_interval_seconds,
             payment_service.reconcile,
+        ),
+        PeriodicJob(
+            "payment.collect_penalties",
+            settings.penalty_interval_seconds,
+            partial(payment_service.collect_penalties, provider=provider),
+        ),
+        PeriodicJob(
+            "notification.send",
+            settings.notification_interval_seconds,
+            partial(notification_service.send_due, channels=channels),
+        ),
+        PeriodicJob(
+            "notification.starting_soon",
+            settings.schedule_interval_seconds,
+            notification_service.starting_soon,
+        ),
+        PeriodicJob(
+            "notification.overstays",
+            settings.schedule_interval_seconds,
+            notification_service.overstays,
+        ),
+        PeriodicJob(
+            "idempotency.purge_expired",
+            settings.idempotency_purge_interval_seconds,
+            idempotency.purge_expired,
         ),
     ]
 

@@ -34,6 +34,7 @@ PAYMENT_STATUSES = (
     "FAILED",
     "REFUNDED",
     "PARTIALLY_REFUNDED",
+    "WAIVED",  # a late fee an admin waived (spec 11.5; DECISIONS D63)
 )
 PAYMENT_TYPES = ("BOOKING", "PENALTY", "REFUND")
 LEDGER_ENTRY_TYPES = (

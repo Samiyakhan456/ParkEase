@@ -1,0 +1,149 @@
+/* notifications.html: in-app notifications as a list of rows, unread ones marked (spec 8.13).
+   Same width, cards and spacing as My bookings. */
+
+.notices {
+  max-width: 880px;
+  margin-inline: auto;
+  padding: var(--space-6) var(--gutter) var(--space-8);
+}
+
+.notices__intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+}
+
+.notices__title {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.notices__lead {
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+}
+
+.notices__lead:focus {
+  outline: none;
+}
+
+.notices__loading {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+.notices__loading-row {
+  height: 92px;
+  border-radius: var(--radius-panel);
+}
+
+.notices__problem {
+  margin-top: var(--space-5);
+  padding: var(--space-4);
+  border: 1px solid rgb(180 35 24 / 0.3);
+  border-radius: var(--radius-card);
+  background: rgb(180 35 24 / 0.06);
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.notices__empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+  padding: var(--space-5);
+  border: 1px dashed var(--color-field-border);
+  border-radius: var(--radius-panel);
+}
+
+.notice-list {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+
+/* ---------- One notification ---------- */
+.notice__control {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+.notice__control:hover {
+  border-color: rgb(var(--color-accent-rgb) / 0.45);
+}
+
+.notice__control:disabled {
+  cursor: progress;
+}
+
+/* Unread: an accent bar on the left and a bolder title, plus the word "Unread" (colour
+   never carries the meaning alone). */
+.notice--unread .notice__control {
+  border-left: 4px solid var(--color-accent);
+  padding-left: calc(var(--space-5) - 3px);
+  background: linear-gradient(90deg, rgb(var(--color-accent-rgb) / 0.05), var(--color-surface) 40%);
+}
+
+.notice__state {
+  justify-self: start;
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.notice__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.notice__title {
+  font-weight: 500;
+}
+
+.notice--unread .notice__title {
+  font-weight: 700;
+}
+
+.notice__when {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.notice__body {
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
+.notice--unread .notice__body {
+  color: var(--color-text);
+}
+
+.notices__more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-5);
+}

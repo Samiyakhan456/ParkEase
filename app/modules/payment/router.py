@@ -22,8 +22,12 @@ from app.modules.payment.schemas import (
     PaymentResponse,
     PaymentStatus,
     PaymentType,
+    PenaltyPage,
+    PenaltyResponse,
+    WaivePenaltyRequest,
     WebhookResponse,
 )
+from app.modules.payment.service import PenaltyFilter
 
 log = get_logger("app.payment")
 router = APIRouter()
@@ -75,10 +79,13 @@ def list_my_payments(
     session: SessionDep,
     payment_type: PaymentType | None = None,
     status_filter: Annotated[PaymentStatus | None, Query(alias="status")] = None,
+    booking_id: uuid.UUID | None = None,
     limit: Limit = 20,
     offset: Offset = 0,
 ) -> PaymentPage:
-    return service.list_my_payments(session, principal, payment_type, status_filter, limit, offset)
+    return service.list_my_payments(
+        session, principal, payment_type, status_filter, limit, offset, booking_id
+    )
 
 
 @router.get(
@@ -139,3 +146,53 @@ def admin_refund(
     )
     headers = {"Idempotent-Replayed": "true"} if result.replayed else None
     return JSONResponse(result.body, status_code=result.status_code, headers=headers)
+
+
+# ---------- late fees (spec 11.5) ----------
+
+
+@router.get(
+    "/admin/penalties",
+    response_model=PenaltyPage,
+    summary="Late fees: owed, needing attention, collected or waived (admin; PEN-F7)",
+)
+def list_penalties(
+    principal: AdminDep,
+    session: SessionDep,
+    state: PenaltyFilter = "owed",
+    limit: Limit = 20,
+    offset: Offset = 0,
+) -> PenaltyPage:
+    return service.list_penalties(session, state, limit, offset)
+
+
+@router.post(
+    "/admin/penalties/{payment_id}/retry",
+    response_model=PenaltyResponse,
+    summary="Charge an owed late fee now (admin, audited; spec 11.5)",
+    responses={409: {"description": "Already collected, waived, or being charged"}},
+)
+def retry_penalty(
+    payment_id: uuid.UUID,
+    principal: AdminDep,
+    session: SessionDep,
+    provider: ProviderDep,
+    meta: MetaDep,
+) -> PenaltyResponse:
+    return service.admin_retry_penalty(session, principal, provider, payment_id, meta)
+
+
+@router.post(
+    "/admin/penalties/{payment_id}/waive",
+    response_model=PenaltyResponse,
+    summary="Waive an owed late fee, with a reason (admin, audited; spec 11.5)",
+    responses={409: {"description": "Already collected, or being charged"}},
+)
+def waive_penalty(
+    payment_id: uuid.UUID,
+    data: WaivePenaltyRequest,
+    principal: AdminDep,
+    session: SessionDep,
+    meta: MetaDep,
+) -> PenaltyResponse:
+    return service.waive_penalty(session, principal, payment_id, data, meta)

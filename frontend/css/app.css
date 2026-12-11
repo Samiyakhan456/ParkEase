@@ -30,6 +30,28 @@
 
 .site-header--app .pill-button {
   border-color: var(--color-line);
+  white-space: nowrap;
+}
+
+/* Signed in on a phone, the header holds the bell, My bookings and Log out: they keep their
+   size and the gaps tighten instead. */
+.site-header--app .site-header__actions > * {
+  flex-shrink: 0;
+}
+
+@media (max-width: 479px) {
+  .site-header--app .site-header__inner {
+    gap: var(--space-3);
+  }
+
+  .site-header--app .site-header__actions {
+    gap: var(--space-2);
+  }
+
+  .site-header--app .pill-button {
+    padding-inline: var(--space-3);
+    letter-spacing: 0.04em;
+  }
 }
 
 .site-nav__link[aria-current="page"] {
@@ -543,4 +565,34 @@ button.pill-button {
   .site-header__bookings {
     display: none;
   }
+}
+
+/* The notifications bell (js/layout.js): the unread count sits on its top-right edge. */
+.site-header__bell {
+  position: relative;
+}
+
+.site-header--app .site-header__bell {
+  border-color: var(--color-line);
+}
+
+.site-header__bell[aria-current="page"] {
+  color: var(--color-accent);
+}
+
+.site-header__badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 2px solid var(--color-bg);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
 }

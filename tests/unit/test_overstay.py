@@ -49,3 +49,32 @@ def test_leaving_later_never_costs_less(seconds: int, extra: int) -> None:
     later = overstay(END, END + timedelta(seconds=seconds + extra), **POLICY)
     assert later.fee_paise >= earlier.fee_paise >= 0
     assert later.fee_paise == later.blocks * POLICY["fee_per_block_paise"]
+
+
+@given(
+    grace=st.integers(min_value=0, max_value=120),
+    block=st.integers(min_value=1, max_value=120),
+    fee=st.integers(min_value=1, max_value=100_000),
+    seconds=st.integers(min_value=-100_000, max_value=7_200),
+)
+def test_no_fee_within_the_grace_period_whatever_the_policy_PEN_F2(
+    grace: int, block: int, fee: int, seconds: int
+) -> None:
+    """Spec 18 item 6: zero within grace, for any policy, and one block right after it."""
+    within = min(seconds, grace * 60)
+    late = overstay(
+        END,
+        END + timedelta(seconds=within),
+        grace_minutes=grace,
+        block_minutes=block,
+        fee_per_block_paise=fee,
+    )
+    assert (late.blocks, late.fee_paise) == (0, 0)
+    just_after = overstay(
+        END,
+        END + timedelta(minutes=grace, seconds=1),
+        grace_minutes=grace,
+        block_minutes=block,
+        fee_per_block_paise=fee,
+    )
+    assert (just_after.blocks, just_after.fee_paise) == (1, fee)

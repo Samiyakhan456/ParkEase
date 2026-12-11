@@ -47,6 +47,9 @@ def test_swagger_ui_gets_its_own_policy_and_loads(client: TestClient) -> None:
         ("/search.html", "text/html"),
         ("/listing.html", "text/html"),
         ("/bookings.html", "text/html"),
+        ("/notifications.html", "text/html"),
+        ("/js/pages/notifications.js", "text/javascript"),
+        ("/css/pages/notifications.css", "text/css"),
         ("/scanner/", "text/html"),
         ("/js/pages/scanner.js", "text/javascript"),
         ("/vendor/jsqr/jsQR.js", "text/javascript"),
@@ -78,3 +81,11 @@ def test_the_policy_lets_the_map_load_openstreetmap_tiles(client: TestClient) ->
     csp = client.get("/search.html").headers["Content-Security-Policy"]
     assert "https://tile.openstreetmap.org" in csp
     assert "connect-src 'self'" in csp  # place search goes through our own API
+
+
+def test_api_answers_are_never_stored_by_the_browser(client: TestClient) -> None:
+    """Personal answers must not come back from the browser's cache (Back/Forward showed a
+    read notification as unread in Gate 7)."""
+    for path in ("/api/v1/notifications", "/api/v1/public/config", "/api/v1/nothing-here"):
+        assert client.get(path).headers["Cache-Control"] == "no-store", path
+    assert "Cache-Control" not in client.get("/search.html").headers  # pages and assets may be

@@ -23,8 +23,11 @@ def _booking_cancelled(session: Session, event: Event) -> None:
 
 
 def _booking_completed(session: Session, event: Event) -> None:
-    """The host's earnings for a completed booking become available (spec 8.12)."""
-    service.release_completed_booking(session, uuid.UUID(event.payload["booking_id"]))
+    """The host's earnings for a completed booking become available (spec 8.12), and a driver
+    who left late owes the late fee, collected by the worker afterwards (spec 11.5)."""
+    booking_id = uuid.UUID(event.payload["booking_id"])
+    service.release_completed_booking(session, booking_id)
+    service.open_penalty(session, booking_id, int(event.payload.get("late_fee_paise", 0)))
 
 
 def register(registry: HandlerRegistry) -> None:

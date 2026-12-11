@@ -36,6 +36,7 @@ from app.modules.host.router import router as host_router
 from app.modules.identity import service as identity_service
 from app.modules.identity.router import router as identity_router
 from app.modules.listing.router import router as listing_router
+from app.modules.notification.router import router as notification_router
 from app.modules.payment.dev_router import router as mock_gateway_router
 from app.modules.payment.providers import make_payment_provider
 from app.modules.payment.providers.mock import HttpWebhookSender
@@ -111,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(booking_router, tags=["bookings"])
     api.include_router(payment_router, tags=["payments"])
     api.include_router(access_router, tags=["access"])
+    api.include_router(notification_router, tags=["notifications"])
     if settings.mock_gateway_enabled:  # development and tests only (spec 11.2)
         api.include_router(mock_gateway_router, tags=["development"])
     api.include_router(public_config_router)

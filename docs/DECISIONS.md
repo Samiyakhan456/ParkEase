@@ -436,7 +436,9 @@ both. Editing values through an admin API comes with the admin work in Gate 8.
   different body: `422 IDEMPOTENCY_KEY_REUSED`.
 - **No Redis fast path yet** (the spec allows one): the lookup is one primary-key read inside
   the transaction the booking needs anyway. Expired rows are not purged yet; the clean-up joins
-  the scheduled jobs in Gate 7.
+  the scheduled jobs in Gate 7. *Gate 7: the worker's `idempotency.purge_expired` job deletes
+  expired keys every hour (`IDEMPOTENCY_PURGE_INTERVAL_SECONDS`), 1,000 at a time with
+  `SKIP LOCKED`.*
 
 ### D39. Holds and expiry (AVAIL-R4, BOOK-F10; Gate 4)
 A new booking is a `PENDING` hold for `reservation_ttl_minutes` (10). A lapsed hold never
@@ -711,7 +713,7 @@ idempotent. `next_retry_at` is also the queue of refunds to pay.
 - At exit, the fee is worked out from the booking's snapshot of the penalty policy (grace 10
   minutes, blocks of 15 minutes, ₹50 a block) using server time only, and stored on the
   booking (`late_minutes`, `late_fee_paise`, `checked_out_at`). `booking.completed` carries
-  it. **Charging the fee is Gate 7** (PEN-F4 to F7).
+  it. **Charging the fee is Gate 7** (PEN-F4 to F7). *Gate 7: see D63.*
 - On `booking.completed`, the Payment module releases the host's share of the booking
   (`HOST_PENDING` to `HOST_AVAILABLE`), once. A refund after that comes out of
   `HOST_AVAILABLE`. Holding the release while a dispute is open comes with disputes in Gate 8.
@@ -722,6 +724,105 @@ idempotent. `next_retry_at` is also the queue of refunds to pay.
   scans need no Redis; a test stops Redis and scans still work.
 - The scan's outbox events (`booking.checked_in`, `booking.completed`, `access.denied`) are
   published now. Notifications use them in Gate 7, and the risk rules in Gate 8.
+
+### D61. Notifications: channels, types and delivery (spec 8.13, NOTIF-R1; owner's choices at Gate 7)
+- **Channels ("Key events also by email/SMS"):** every notification is stored in-app. Key
+  events also go out by email, or by SMS for an account with a phone and no email:
+  booking confirmed, booking cancelled (with the refund), starting in 30 minutes, overstay,
+  late fee charged, late fee not charged, the host's new booking, the host's cancellation, and
+  the host's verification result. A closed (`DEACTIVATED`) account gets in-app rows only.
+  Dev email and SMS go to Mailpit through the existing messenger (`app/core/messaging.py`).
+- **Types:** `booking_confirmed`, `booking_cancelled`, `refund_paid`, `payment_failed`,
+  `booking_starting_soon`, `entry_recorded`, `overstay_detected`, `booking_completed`,
+  `penalty_charged`, `penalty_failed`, `penalty_waived`, `host_new_booking`,
+  `host_booking_cancelled`, `host_verification`, `listing_moderated`. The spec's "payment
+  successful" and "QR credential available" are one message, `booking_confirmed` ("We
+  received ₹X. Your entry pass is ready in My bookings"): the pass exists the moment payment
+  is captured, so two messages a second apart would say the same thing. A cancelled hold that
+  was never paid tells nobody.
+- **Created from events (NOTIF-R1):** `notification/handlers.py` reacts to
+  `booking.confirmed`, `booking.cancelled`, `booking.checked_in`, `booking.completed`,
+  `payment.failed`, `payment.refunded`, `payment.penalty_*`, `host.verified`,
+  `host.rejected` and `listing.moderated`; two worker jobs add `booking_starting_soon` (a
+  confirmed booking starting within 30 minutes) and `overstay_detected` (checked in, and
+  `end + grace < now` with the booking's own snapshot grace), every
+  `SCHEDULE_INTERVAL_SECONDS` (60 s).
+- **Never twice:** `dedupe_key = {type}:{subject id}:{user id}:{channel}`, unique, inserted
+  with `ON CONFLICT DO NOTHING`. The subject is the booking, or the payment for fees and
+  refunds, or the outbox event for host and listing reviews (a host can be reviewed again).
+- **Payloads** hold ids, names, times and amounts, never an email address, phone number or
+  secret; the address is looked up when sending. Texts are rendered when read
+  (`notification/templates.py`), in India time and rupees with Indian digit grouping.
+- **Sending:** in-app rows are `SENT` when stored. The worker's `notification.send` job
+  (every `NOTIFICATION_INTERVAL_SECONDS`, 5 s) claims due email and SMS rows with
+  `SKIP LOCKED` and a 2-minute lease, commits, sends with no transaction open, then records
+  `SENT`, or a retry after 30 s, 1, 2 and 4 minutes, or `FAILED` after the fifth attempt. A
+  row claimed by a worker that died is retried when the lease runs out (so a message can be
+  sent twice, never lost); one already tried five times is given up (`no_answer`). An account
+  without the address is `FAILED` at once (`no_address`). `parkease_notifications_total`
+  counts outcomes by channel. Logs carry the id, type and channel, never the address or text.
+- **Reading:** `GET /notifications` (in-app only, newest first, `unread=true`, `limit` up to
+  100, with `unread_count`), `POST /notifications/{id}/read` (own rows only, otherwise 404;
+  repeating it changes nothing), `POST /notifications/read-all`. 120 requests a minute per
+  user for each.
+- **Deferred to Gate 8 (owner's choice "Both in Gate 8"):** "payout processed" (payouts are
+  Gate 8) and the host's weekly digest.
+
+### D62. Push notifications are a stub
+Spec 8.13 lists push behind an interface with a stub in development. `notification/channels.py`
+has the `PushSender` interface and `LogPushSender`, which only logs `push.stub_sent` with the
+user id and type. No notification type is routed to push yet: there is no app to receive it,
+and storing push rows that go nowhere would only fill the table.
+
+### D63. Late fees (spec 8.10, PEN-F4 to F7, PEN-R4 to R7, PAY-F7; owner's choice "Waive or retry now, via API")
+- **One fee per booking (PEN-R4):** on `booking.completed` with `late_fee_paise > 0`, the
+  Payment module inserts a `PENALTY` payment with idempotency key `penalty:{booking_id}`
+  (`ON CONFLICT DO NOTHING` on the unique key), with the booking payment's provider. Replayed
+  events and duplicate exits make one row (tested with two threads at once).
+- **Collected after the exit (PEN-R5 to R7):** the exit and completion are already committed
+  when the fee is opened; the charge happens later in the worker's
+  `payment.collect_penalties` job (every `PENALTY_INTERVAL_SECONDS`, 30 s). A failed charge
+  never touches the booking or the entry log, and the gate never waits for it.
+- **Charging:** claim the fee with `SKIP LOCKED` and a 2-minute lease, commit, call
+  `charge_saved_method` with no transaction open, then record the answer in a new
+  transaction (spec 16.2, like refunds in D51). Each attempt has its own provider key
+  `penalty:{booking_id}:{attempt}`; a charge cut short by a dead worker is asked again with
+  the same key, so the provider never charges twice. Success: `CAPTURED`, ledger
+  `HOST_AVAILABLE` + host share and `PLATFORM_PENALTY` + the rest (the share comes from the
+  booking's snapshot, `penalty_host_share_bps`), `payment.penalty_charged`.
+- **Failure (PEN-F7):** `FAILED` with the provider's reason, retried after 30 minutes, 1, 2
+  and 4 hours; after the fifth failed attempt it waits for an admin ("needs attention"). For a
+  `PENALTY`, `FAILED` is not final: the money is still owed. Each failure publishes
+  `payment.penalty_failed` (with `final` on the fifth). A provider outage counts as a failed
+  attempt.
+- **`PENDING_COLLECTION`** is shown, not stored: the spec's word for a fee still owed.
+  Penalty answers carry `collection_status` (`PENDING_COLLECTION`, `COLLECTED`, `WAIVED`),
+  `retry_count` and `next_retry_at`; the payment statuses stay the ones the state machine uses.
+- **New status `WAIVED`** (migration `0008` widens `ck_payments_status`): a fee an admin
+  cancelled. No ledger entries, since nothing was collected.
+- **Admin endpoints (no admin page until Gate 8):** `GET /admin/penalties?state=owed|
+  needs_attention|collected|waived|all`, `POST /admin/penalties/{id}/retry` (charges once now,
+  whatever the backoff; if that fails, the automatic retries carry on where they were, or the
+  fee waits for an admin again after the fifth attempt), `POST /admin/penalties/{id}/waive` with a
+  reason (3 to 300 characters). Both are audited (`payment.penalty_retry`,
+  `payment.penalty_waive` with the reason) and refuse a fee already collected, waived or being
+  charged at that moment (`409`). Waiving twice changes nothing.
+- **The driver sees it (PEN-F6, PEN-F7):** `GET /payments?booking_id=&payment_type=PENALTY`,
+  the notifications in D61, and the fee line on My bookings (F6).
+- **Regulatory note (spec 8.10):** charging a saved payment method after the fact is
+  regulated in India. The MVP uses the mock provider; see the README.
+
+### D64. Booking answers show the exit and the fee
+`BookingResponse` gains `checked_in_at`, `checked_out_at` and `late_fee_paise`, so My bookings
+can show the fee without asking the Payment module for every booking. Two partial indexes
+serve the scheduled jobs: `bookings_confirmed_start_idx` (start time of confirmed bookings)
+and `bookings_checked_in_end_idx` (end time of checked-in bookings).
+
+### D65. API answers are never cached by the browser
+Every `/api/` answer carries `Cache-Control: no-store` unless a route sets its own. Found in the
+Gate 7 browser check: after opening a notification and pressing Back, the browser rebuilt the
+list from its cached answer and showed the notification as unread. The answers are personal or
+change by the second, so storing them gains nothing. Pages and static files are unchanged.
 
 ## Frontend (decided with the owner)
 
@@ -822,4 +923,21 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
   20 results are listed. A revoked key returns the scanner to its sign-in.
 - **Override on the scanner:** shown after a refusal that names a booking; it needs a host or
   admin logged in on that device (otherwise a "Log in as host" link) and a reason.
+
+### F6. Notifications and late fees on screen (owner's choice at Gate 7: "Bell, notifications page, fee on My bookings")
+- **Bell:** signed in, the header shows a bell before My bookings, with the unread count on a
+  small blue badge (`99+` above 99); its label reads "Notifications, N unread". It links to the
+  new `notifications.html`. On narrow phones the header gaps and the Log out pill tighten so
+  logo, bell, bookings and Log out stay on one line at 360 px.
+- **Notifications page:** newest first, 20 at a time with "Show older notifications". Unread rows have a
+  4 px blue left border, a bold title and an "Unread" label. Opening one marks it read and
+  follows its link (driver notices open My bookings; host notices have no page yet, so they
+  only mark read). "Mark all as read" updates the list and the bell. Returning with Back
+  shows the current state (D65).
+- **My bookings:** a completed booking with a late fee shows "Late fee ₹X" and its state:
+  being charged, charged, waived ("you owe nothing"), or still due with the next attempt's
+  time, or "our team will contact you" once the attempts ran out. A fee still owed (being
+  charged or still due) is tinted brown; charged and waived are grey.
+- Waiving and retrying fees have no screen: they are admin API calls until the admin pages in
+  Gate 8.
 

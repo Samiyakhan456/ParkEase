@@ -103,6 +103,13 @@ class BookingResponse(BaseModel):
         description="What cancelling now would refund; null when it cannot be cancelled"
     )
     payment_id: uuid.UUID | None = Field(description="The booking's payment (GET /payments/{id})")
+    checked_in_at: datetime | None = Field(None, description="When the driver entered")
+    checked_out_at: datetime | None = Field(None, description="When the driver left")
+    late_fee_paise: int = Field(
+        0,
+        description="Owed for leaving after the grace period (spec 8.10); its collection is "
+        "the PENALTY payment in GET /payments?booking_id=",
+    )
     cancel_reason: str | None
     cancelled_at: datetime | None
     created_at: datetime

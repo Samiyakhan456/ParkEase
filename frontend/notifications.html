@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notifications | ParkEase</title>
+  <meta name="description" content="Updates about your ParkEase bookings, payments and listings.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pages/notifications.css">
+
+  <script type="module" src="js/pages/notifications.js"></script>
+</head>
+<body class="app-page app-page--notifications">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="notices" aria-busy="true" data-notices>
+    <header class="notices__intro">
+      <div>
+        <h1 class="notices__title">Notifications</h1>
+        <p class="notices__lead" aria-live="polite" tabindex="-1" data-summary></p>
+      </div>
+      <button class="button button--secondary notices__read-all" type="button" data-read-all hidden>Mark all as read</button>
+    </header>
+
+    <div class="notices__loading" data-loading aria-hidden="true">
+      <div class="skeleton notices__loading-row"></div>
+      <div class="skeleton notices__loading-row"></div>
+      <div class="skeleton notices__loading-row"></div>
+    </div>
+
+    <div class="notices__problem" role="alert" data-problem hidden></div>
+
+    <div class="notices__empty" data-empty hidden>
+      <p>Nothing yet. We'll let you know here when a booking is confirmed, when it's about to start, and when anything changes.</p>
+      <a class="button" href="search.html">Find parking</a>
+    </div>
+
+    <ul class="notice-list" role="list" data-list hidden></ul>
+
+    <div class="notices__more" data-more hidden>
+      <button class="button button--secondary" type="button" data-more-button>Show older notifications</button>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

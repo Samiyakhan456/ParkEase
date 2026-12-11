@@ -101,8 +101,8 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
 | G3 | Geo discovery, seed (10k listings), first app pages | Done (approved) |
 | G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Done (approved) |
 | G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Done (approved) |
-| G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Done (awaiting approval) |
-| G7 | Penalties, notifications, scheduled jobs | Not started |
+| G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Done (approved) |
+| G7 | Penalties, notifications, scheduled jobs | Done (awaiting approval) |
 | G8 | Reviews, earnings/payouts, risk, disputes/admin, metrics, Redis features, load test | Not started |
 | G9 | Frontend polish, accessibility, demo seed, README diagrams, traceability complete | Not started |
 | G10 | Optional AI track | Not started |

@@ -2,7 +2,9 @@
 // copy in index.html. The markup below is constant (no user data), so building it from a
 // template string is safe. Links are root-relative so nested pages (host/, admin/) work.
 // Signed in, the header's "Log in" becomes "Log out" (built with DOM calls, not markup), and
-// "My bookings" appears: in the navigation on wide screens, as an icon button on phones.
+// "My bookings" appears: in the navigation on wide screens, as an icon button on phones. A
+// bell links to the notifications page and shows how many are unread (spec 8.13).
+import { apiAuthed } from './api.js';
 import { loginUrl, signOut, signedInUser } from './auth.js';
 
 const HEADER = `
@@ -24,6 +26,13 @@ const HEADER = `
       </ul>
     </nav>
     <div class="site-header__actions">
+      <a class="icon-button site-header__bell" href="/notifications.html" aria-label="Notifications" title="Notifications" data-nav="notifications" data-signed-in hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M10 20.25a2.1 2.1 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span class="site-header__badge" aria-hidden="true" data-unread hidden></span>
+      </a>
       <a class="icon-button site-header__bookings" href="/bookings.html" aria-label="My bookings" title="My bookings" data-nav="bookings" data-signed-in hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M4 7.5A1.5 1.5 0 0 1 5.5 6h13A1.5 1.5 0 0 1 20 7.5V10a2 2 0 0 0 0 4v2.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5V14a2 2 0 0 0 0-4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
@@ -77,6 +86,25 @@ function accountControl(header, current) {
   link.replaceWith(button);
 }
 
+// The bell's unread count. Pages that change it (notifications.html) call this directly.
+export function showUnread(count) {
+  const bell = document.querySelector('.site-header__bell');
+  if (!bell) return;
+  const badge = bell.querySelector('[data-unread]');
+  badge.textContent = count > 99 ? '99+' : String(count);
+  badge.hidden = count === 0;
+  bell.setAttribute('aria-label', count ? `Notifications, ${count} unread` : 'Notifications');
+}
+
+async function refreshUnread() {
+  try {
+    const page = await apiAuthed('GET', '/notifications', { params: { limit: 1 } });
+    showUnread(page.unread_count);
+  } catch {
+    // The count is a convenience: if it cannot be had, the bell stays plain.
+  }
+}
+
 export function initLayout({ current = '' } = {}) {
   const headerSlot = document.querySelector('[data-site-header]');
   if (headerSlot) {
@@ -86,6 +114,13 @@ export function initLayout({ current = '' } = {}) {
     }
     accountControl(header, current);
     headerSlot.replaceWith(header);
+    if (signedInUser() && current !== 'notifications') {
+      refreshUnread();
+      // Back and Forward may restore the page from memory: count again then.
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) refreshUnread();
+      });
+    }
   }
   const footerSlot = document.querySelector('[data-site-footer]');
   if (footerSlot) footerSlot.replaceWith(fragment(FOOTER));

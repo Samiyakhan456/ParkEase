@@ -15,6 +15,12 @@ The life of a booking payment:
      (PAY-R4). A booking that can no longer be had is refunded in full (spec 9.1).
 Refunds are `REFUND` payments linked to the original (PAY-R5), requested in the transaction
 that decides them and paid out by the provider afterwards (`pay_refund`, the refund job).
+
+Late fees (spec 8.10, 11.5) are `PENALTY` payments, one per booking (key `penalty:{booking_id}`,
+PEN-R4), opened by the `booking.completed` handler and charged to the driver's saved method by
+the collection job, again with no transaction open during the call. The exit and the completed
+booking never depend on it (PEN-R5/R7): a failed charge leaves the fee `FAILED` and owed, and
+it is retried with backoff up to five times, then left for an admin to retry or waive.
 """
 
 import uuid
@@ -46,6 +52,7 @@ from app.modules.payment.providers.base import (
 from app.modules.payment.providers.mock import MockGateway, MockOutcome
 from app.modules.payment.schemas import (
     AdminRefundRequest,
+    CollectionStatus,
     MockGatewayDelivery,
     MockGatewayResponse,
     PaymentIntentResponse,
@@ -53,6 +60,9 @@ from app.modules.payment.schemas import (
     PaymentResponse,
     PaymentStatus,
     PaymentType,
+    PenaltyPage,
+    PenaltyResponse,
+    WaivePenaltyRequest,
 )
 
 log = get_logger("app.payment")
@@ -62,6 +72,9 @@ PAYMENT_AUTHORIZED = "payment.authorized"
 PAYMENT_CAPTURED = "payment.captured"
 PAYMENT_FAILED = "payment.failed"
 PAYMENT_REFUNDED = "payment.refunded"
+PENALTY_CHARGED = "payment.penalty_charged"
+PENALTY_FAILED = "payment.penalty_failed"
+PENALTY_WAIVED = "payment.penalty_waived"
 REFUND_SCOPE = "payment.refund"
 
 PaymentPolicy = Literal["capture_on_success", "authorize_then_capture"]
@@ -76,6 +89,7 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     "PARTIALLY_REFUNDED": frozenset({"REFUNDED"}),
     "FAILED": frozenset(),
     "REFUNDED": frozenset(),
+    "WAIVED": frozenset(),
 }
 EVENT_STATUS: dict[str, str] = {
     "authorized": "AUTHORIZED",
@@ -89,6 +103,11 @@ SETTLE_GRACE = timedelta(seconds=30)
 RECONCILE_RETRY = timedelta(minutes=5)
 REFUND_LEASE = timedelta(minutes=2)  # a refund claimed by a worker that died is retried then
 MAX_REFUND_ATTEMPTS = 5
+# Late fees (spec 11.5; DECISIONS D63): five automatic attempts, 30 min, 1 h, 2 h and 4 h apart.
+MAX_PENALTY_ATTEMPTS = 5
+PENALTY_RETRY_BASE_SECONDS = 1800.0
+PENALTY_LEASE = timedelta(minutes=2)  # a charge claimed by a worker that died is retried then
+OWED = ("CREATED", "PENDING", "FAILED")  # a late fee still to be collected
 
 
 @dataclass(frozen=True)
@@ -239,11 +258,24 @@ def _responses(session: Session, payments: list[Payment]) -> list[PaymentRespons
             refunded_paise=refunded.get(payment.id, 0),
             reason=payment.reason,
             failure_reason=payment.failure_reason,
+            collection_status=_collection_status(payment),
+            retry_count=payment.retry_count,
+            next_retry_at=payment.next_retry_at if payment.payment_type == "PENALTY" else None,
             created_at=payment.created_at,
             updated_at=payment.updated_at,
         )
         for payment in payments
     ]
+
+
+def _collection_status(payment: Payment) -> CollectionStatus | None:
+    if payment.payment_type != "PENALTY":
+        return None
+    if payment.status == "CAPTURED":
+        return "COLLECTED"
+    if payment.status == "WAIVED":
+        return "WAIVED"
+    return "PENDING_COLLECTION"
 
 
 # ---------- opening a booking's payment (spec 10 step 5) ----------
@@ -884,6 +916,298 @@ def admin_refund(
     return CreatedRefund(201, body, replayed=False)
 
 
+# ---------- late fees (spec 8.10, 11.5; PEN-F4..F7, PEN-R4..R7) ----------
+
+
+def open_penalty(session: Session, booking_id: uuid.UUID, late_fee_paise: int) -> Payment | None:
+    """The `booking.completed` handler, for a driver who left late: a `PENALTY` payment for
+    the fee, due for collection at once. One per booking however often the event comes
+    (PEN-R4: key `penalty:{booking_id}` and its unique constraint). No commit."""
+    if late_fee_paise <= 0:
+        return None
+    key = f"penalty:{booking_id}"
+    original = _booking_payment(session, booking_id)
+    if original is None:  # a completed booking was always paid; never guess a provider
+        log.error("payment.penalty_without_payment", booking_id=str(booking_id))
+        return None
+    terms = booking_service.payment_terms(session, booking_id)
+    now = clock.now()
+    penalty_id = session.scalar(
+        pg_insert(Payment)
+        .values(
+            id=uuid.uuid4(),
+            booking_id=booking_id,
+            user_id=terms.user_id,
+            amount_paise=late_fee_paise,
+            currency=terms.currency,
+            payment_type="PENALTY",
+            provider=original.provider,
+            status="CREATED",
+            idempotency_key=key,
+            next_retry_at=now,  # due at once
+            retry_count=0,
+            created_at=now,
+            updated_at=now,
+        )
+        .on_conflict_do_nothing(index_elements=["idempotency_key"])
+        .returning(Payment.id)
+    )
+    penalty = session.execute(select(Payment).where(Payment.idempotency_key == key)).scalar_one()
+    if penalty_id is not None:
+        _record(session, penalty, "penalty_opened", None, "CREATED")
+        log.info("payment.penalty_opened", payment_id=str(penalty.id), booking_id=str(booking_id))
+    return penalty
+
+
+@dataclass(frozen=True)
+class _Charge:
+    payment_id: uuid.UUID
+    booking_id: uuid.UUID
+    user_id: uuid.UUID
+    amount_paise: int
+    currency: str
+    idempotency_key: str
+
+
+def _claim_penalties(
+    session: Session, *, only: uuid.UUID | None = None, batch: int = 20
+) -> list[_Charge]:
+    """Take due late fees for this worker (a lease) and commit: the provider is called with no
+    transaction open. A fee still `PENDING` is one whose worker died mid-charge: it is asked
+    again with the same attempt key, so the provider answers that attempt rather than
+    charging twice."""
+    now = clock.now()
+    statement = select(Payment).where(
+        Payment.payment_type == "PENALTY",
+        Payment.status.in_(OWED),
+        Payment.next_retry_at <= now,
+    )
+    if only is not None:
+        statement = statement.where(Payment.id == only)
+    due = session.execute(
+        statement.order_by(Payment.next_retry_at, Payment.id)
+        .limit(batch)
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    ).scalars()
+    charges: list[_Charge] = []
+    for penalty in list(due):
+        if penalty.status != "PENDING":
+            penalty.retry_count += 1
+            _set_status(session, penalty, "PENDING", "penalty_attempt")
+        penalty.next_retry_at = now + PENALTY_LEASE
+        charges.append(
+            _Charge(
+                penalty.id,
+                penalty.booking_id,
+                penalty.user_id,
+                penalty.amount_paise,
+                penalty.currency,
+                f"{penalty.idempotency_key}:{penalty.retry_count}",
+            )
+        )
+    session.commit()
+    return charges
+
+
+def _charge(session: Session, provider: PaymentProvider, charge: _Charge) -> bool:
+    try:
+        result = provider.charge_saved_method(
+            user_id=charge.user_id,
+            amount_paise=charge.amount_paise,
+            currency=charge.currency,
+            reference=str(charge.booking_id),
+            idempotency_key=charge.idempotency_key,
+        )
+    except ProviderError:
+        result = None
+    penalty = _lock(session, charge.payment_id)
+    if penalty is None or penalty.status != "PENDING":  # finished elsewhere meanwhile
+        session.rollback()
+        return False
+    if result is not None and result.status == "captured":
+        _collected(session, penalty, result.provider_transaction_id)
+        session.commit()
+        return True
+    penalty.failure_reason = (result.failure_reason if result else None) or "provider_unavailable"
+    _set_status(session, penalty, "FAILED", "penalty_failed")
+    final = penalty.retry_count >= MAX_PENALTY_ATTEMPTS
+    if final:
+        penalty.next_retry_at = None  # PEN-F7: left for an admin, still owed
+        log.error("payment.penalty_needs_attention", payment_id=str(penalty.id))
+    else:
+        penalty.next_retry_at = clock.now() + backoff(
+            penalty.retry_count,
+            base_seconds=PENALTY_RETRY_BASE_SECONDS,
+            max_seconds=PENALTY_RETRY_BASE_SECONDS * 8,
+        )
+        log.warning(
+            "payment.penalty_retry", payment_id=str(penalty.id), attempt=penalty.retry_count
+        )
+    outbox.publish(
+        session, PENALTY_FAILED, {**_ids(penalty), "attempt": penalty.retry_count, "final": final}
+    )
+    PAYMENTS_SETTLED.labels("PENALTY", "FAILED").inc()
+    session.commit()
+    return False
+
+
+def _collected(session: Session, penalty: Payment, provider_transaction_id: str) -> None:
+    """PEN-F5: the fee is captured and split between the host and the platform with the
+    share agreed when the booking was made (PEN-R3)."""
+    terms = booking_service.payment_terms(session, penalty.booking_id)
+    penalty.provider_transaction_id = provider_transaction_id
+    penalty.failure_reason = None
+    penalty.next_retry_at = None
+    _set_status(session, penalty, "CAPTURED", "penalty_captured")
+    _post(
+        session,
+        ledger.penalty(penalty.amount_paise, terms.penalty_host_share_bps, terms.host_id),
+        payment_id=penalty.id,
+        booking_id=penalty.booking_id,
+        ref="penalty",
+    )
+    outbox.publish(session, PENALTY_CHARGED, _ids(penalty))
+    PAYMENTS_SETTLED.labels("PENALTY", "CAPTURED").inc()
+    log.info("payment.penalty_collected", payment_id=str(penalty.id))
+
+
+def collect_penalties(session: Session, provider: PaymentProvider, *, batch: int = 20) -> int:
+    """The collection job (PEN-R6): charge due late fees. Commits as it goes. Returns how many
+    were collected."""
+    return sum(_charge(session, provider, c) for c in _claim_penalties(session, batch=batch))
+
+
+def _penalty_for_admin(session: Session, payment_id: uuid.UUID) -> Payment:
+    penalty = _lock(session, payment_id)
+    if penalty is None or penalty.payment_type != "PENALTY":
+        raise AppError("NOT_FOUND", "That late fee does not exist.", 404)
+    return penalty
+
+
+def _not_owed(penalty: Payment) -> AppError:
+    message = {
+        "CAPTURED": "This late fee has already been collected.",
+        "WAIVED": "This late fee was waived.",
+        "PENDING": "This late fee is being charged right now. Try again in a minute.",
+    }.get(penalty.status, "This late fee cannot be changed now.")
+    return AppError("INVALID_TRANSITION", message, 409, {"status": penalty.status})
+
+
+def _penalty_responses(session: Session, penalties: list[Payment]) -> list[PenaltyResponse]:
+    return [
+        PenaltyResponse(
+            **response.model_dump(),
+            user_id=penalty.user_id,
+            needs_attention=penalty.status == "FAILED" and penalty.next_retry_at is None,
+        )
+        for penalty, response in zip(penalties, _responses(session, penalties), strict=True)
+    ]
+
+
+def admin_retry_penalty(
+    session: Session,
+    principal: Principal,
+    provider: PaymentProvider,
+    payment_id: uuid.UUID,
+    meta: RequestMeta,
+) -> PenaltyResponse:
+    """Spec 11.5 "manually collect": charge an owed late fee now, even after the automatic
+    attempts ran out (audited). A failure leaves it owed, as before."""
+    penalty = _penalty_for_admin(session, payment_id)
+    if penalty.status not in {"CREATED", "FAILED"}:
+        raise _not_owed(penalty)
+    penalty.next_retry_at = clock.now()
+    audit.record(
+        session,
+        action="payment.penalty_retry",
+        entity_type="payment",
+        entity_id=penalty.id,
+        actor_id=principal.user_id,
+        actor_role=principal.role_for(Capability.ADMINISTER),
+        meta=meta,
+        before={"status": penalty.status, "retry_count": penalty.retry_count},
+        after={"status": "PENDING"},
+    )
+    session.commit()
+    charges = _claim_penalties(session, only=payment_id, batch=1)
+    if charges:
+        _charge(session, provider, charges[0])
+    penalty = session.get(Payment, payment_id, populate_existing=True) or penalty
+    response = _penalty_responses(session, [penalty])[0]
+    session.rollback()
+    return response
+
+
+def waive_penalty(
+    session: Session,
+    principal: Principal,
+    payment_id: uuid.UUID,
+    data: WaivePenaltyRequest,
+    meta: RequestMeta,
+) -> PenaltyResponse:
+    """Spec 11.5: an admin waives an owed late fee, with a reason (audited). Waiving a waived
+    fee changes nothing."""
+    penalty = _penalty_for_admin(session, payment_id)
+    if penalty.status == "WAIVED":
+        response = _penalty_responses(session, [penalty])[0]
+        session.rollback()
+        return response
+    if penalty.status not in {"CREATED", "FAILED"}:
+        raise _not_owed(penalty)
+    before = {"status": penalty.status, "retry_count": penalty.retry_count}
+    penalty.reason = data.reason
+    penalty.next_retry_at = None
+    _set_status(session, penalty, "WAIVED", "penalty_waived")
+    audit.record(
+        session,
+        action="payment.penalty_waive",
+        entity_type="payment",
+        entity_id=penalty.id,
+        actor_id=principal.user_id,
+        actor_role=principal.role_for(Capability.ADMINISTER),
+        meta=meta,
+        before=before,
+        after={"status": "WAIVED", "reason": data.reason},
+    )
+    outbox.publish(session, PENALTY_WAIVED, _ids(penalty))
+    response = _penalty_responses(session, [penalty])[0]
+    session.commit()
+    log.info("payment.penalty_waived", payment_id=str(penalty.id))
+    return response
+
+
+PenaltyFilter = Literal["owed", "needs_attention", "collected", "waived", "all"]
+
+
+def list_penalties(session: Session, state: PenaltyFilter, limit: int, offset: int) -> PenaltyPage:
+    """The admin queue of late fees (PEN-F7: owed fees are visible to admins)."""
+    conditions: list[ColumnElement[bool]] = [Payment.payment_type == "PENALTY"]
+    if state == "owed":
+        conditions.append(Payment.status.in_(OWED))
+    elif state == "needs_attention":
+        conditions += [Payment.status == "FAILED", Payment.next_retry_at.is_(None)]
+    elif state == "collected":
+        conditions.append(Payment.status == "CAPTURED")
+    elif state == "waived":
+        conditions.append(Payment.status == "WAIVED")
+    penalties = list(
+        session.execute(
+            select(Payment)
+            .where(*conditions)
+            .order_by(Payment.created_at.desc(), Payment.id)
+            .limit(limit)
+            .offset(offset)
+        ).scalars()
+    )
+    total = session.scalar(select(func.count()).select_from(Payment).where(*conditions)) or 0
+    page = PenaltyPage(
+        items=_penalty_responses(session, penalties), limit=limit, offset=offset, total=total
+    )
+    session.rollback()  # read-only
+    return page
+
+
 # ---------- reading (PAY-F4, PAY-F8) ----------
 
 
@@ -905,8 +1229,11 @@ def list_my_payments(
     status: PaymentStatus | None,
     limit: int,
     offset: int,
+    booking_id: uuid.UUID | None = None,
 ) -> PaymentPage:
     conditions: list[ColumnElement[bool]] = [Payment.user_id == principal.user_id]
+    if booking_id is not None:
+        conditions.append(Payment.booking_id == booking_id)
     if payment_type is not None:
         conditions.append(Payment.payment_type == payment_type)
     if status is not None:

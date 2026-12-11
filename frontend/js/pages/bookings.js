@@ -1,12 +1,13 @@
 // bookings.html: the driver's bookings, newest first, each with its status. A confirmed or
-// parked booking opens its QR entry pass in a dialog (QR-F1). Cancelling, reviews and
-// disputes arrive with later gates.
+// parked booking opens its QR entry pass in a dialog (QR-F1). A booking left late shows its
+// late fee and whether it was charged, is still due, or was waived (PEN-F7). Cancelling,
+// reviews and disputes arrive with later gates.
 import { initLayout } from '../layout.js';
 import { ApiError, apiAuthed } from '../api.js';
 import { loginUrl, signedInUser } from '../auth.js';
 import { VEHICLE_LABELS, formatPaise } from '../format.js';
 import { PASS_STATUSES, bookingReference, showPass } from '../pass.js';
-import { formatPeriod } from '../time.js';
+import { formatDateTime, formatPeriod } from '../time.js';
 
 initLayout({ current: 'bookings' });
 
@@ -40,6 +41,7 @@ const dom = {
 let loaded = 0;
 let total = 0;
 let opener = null;
+let fees = null; // booking id -> its late-fee payment, read once when a card needs it
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -73,6 +75,33 @@ function action(booking) {
   return link;
 }
 
+// What the driver needs to know about a late fee: its amount and where its collection stands.
+function feeState(booking) {
+  const fee = fees?.get(booking.id);
+  if (!fee || fee.status === 'CREATED' || fee.status === 'PENDING') {
+    return { tone: 'due', text: 'Being charged to your payment method.' };
+  }
+  if (fee.collection_status === 'COLLECTED') {
+    return { tone: 'done', text: 'Charged to your payment method.' };
+  }
+  if (fee.collection_status === 'WAIVED') return { tone: 'done', text: 'Waived: you owe nothing.' };
+  if (fee.next_retry_at) {
+    return {
+      tone: 'due',
+      text: `Still due. We couldn't charge your payment method; we'll try again ${formatDateTime(fee.next_retry_at)}.`,
+    };
+  }
+  return { tone: 'due', text: "Still due. We couldn't charge your payment method; our team will contact you." };
+}
+
+function feeLine(booking) {
+  const { tone, text } = feeState(booking);
+  const line = element('p', `booking-card__fee booking-card__fee--${tone}`);
+  const label = element('strong', 'booking-card__fee-label', `Late fee ${formatPaise(booking.late_fee_paise)}`);
+  line.append(label, document.createTextNode(` ${text}`));
+  return line;
+}
+
 function card(booking) {
   const item = element('li', 'booking-card');
   const top = element('div', 'booking-card__top');
@@ -92,7 +121,9 @@ function card(booking) {
     formatPaise(booking.price.amount_paise),
   ].join(' · ');
   const address = element('p', 'booking-card__address', booking.listing.formatted_address || '');
-  item.append(top, when, address, facts, action(booking));
+  item.append(top, when, address, facts);
+  if (booking.late_fee_paise > 0) item.append(feeLine(booking));
+  item.append(action(booking));
   return item;
 }
 
@@ -103,8 +134,20 @@ function showProblem(message) {
   dom.main.setAttribute('aria-busy', 'false');
 }
 
+// The driver's late-fee payments (the newest 100), keyed by booking. Without them the cards
+// still show each fee, only not its state.
+async function loadFees() {
+  try {
+    const page = await apiAuthed('GET', '/payments', { params: { payment_type: 'PENALTY', limit: 100 } });
+    fees = new Map(page.items.map((payment) => [payment.booking_id, payment]));
+  } catch {
+    fees = new Map();
+  }
+}
+
 async function loadPage() {
   const page = await apiAuthed('GET', '/bookings', { params: { limit: PAGE_SIZE, offset: loaded } });
+  if (fees === null && page.items.some((booking) => booking.late_fee_paise > 0)) await loadFees();
   total = page.total;
   loaded += page.items.length;
   dom.list.append(...page.items.map(card));

@@ -71,6 +71,17 @@ class Booking(Base):
             "reserved_until",
             postgresql_where=text("status = 'PENDING'"),
         ),
+        # The notification jobs (spec 8.13): bookings starting soon, and drivers overstaying.
+        Index(
+            "bookings_confirmed_start_idx",
+            "start_time",
+            postgresql_where=text("status = 'CONFIRMED'"),
+        ),
+        Index(
+            "bookings_checked_in_end_idx",
+            "end_time",
+            postgresql_where=text("status = 'CHECKED_IN'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

@@ -4,6 +4,11 @@ The site gets a strict Content Security Policy: scripts, styles and data only fr
 plus Google Fonts (the landing page's Exo 2) and OpenStreetMap tiles (the search map, Gate 3).
 Swagger UI at /docs loads its assets from a CDN and starts with an inline script, so it gets a
 looser policy of its own.
+
+API answers are personal (bookings, passes, notifications) or change by the second, so the
+browser must not store them: `Cache-Control: no-store` unless a route sets its own. Without
+it, Back/Forward could show a page built from an old answer (found in Gate 7: a notification
+read a moment earlier came back unread).
 """
 
 from starlette.datastructures import MutableHeaders
@@ -56,6 +61,7 @@ class SecurityHeadersMiddleware:
             return
 
         csp = DOCS_CSP if scope["path"] in _DOCS_PATHS else SITE_CSP
+        api = scope["path"].startswith("/api/")
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -63,6 +69,8 @@ class SecurityHeadersMiddleware:
                 headers["Content-Security-Policy"] = csp
                 for name, value in _COMMON_HEADERS.items():
                     headers[name] = value
+                if api and "cache-control" not in headers:
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

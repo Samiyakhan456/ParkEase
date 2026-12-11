@@ -16,6 +16,7 @@ import app.modules.geo.models
 import app.modules.host.models
 import app.modules.identity.models
 import app.modules.listing.models
+import app.modules.notification.models
 import app.modules.payment.models  # noqa: F401
 from alembic import context
 from app.core.config import get_settings

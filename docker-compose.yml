@@ -80,6 +80,8 @@ services:
       DATABASE_URL: postgresql+psycopg://parkease:parkease@db:5432/parkease
       REDIS_URL: redis://redis:6379/0
       SMTP_HOST: mailpit
+      # Links in notification emails and SMS (Gate 7).
+      PUBLIC_BASE_URL: http://localhost:${API_PORT:-8000}
     command: python -m app.worker
     volumes:
       - ./app:/srv/app
