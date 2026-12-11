@@ -114,5 +114,5 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
 | G8b | Redis features, observability, Redis-degradation tests, load test | Done (approved) |
 | G9a | Account pages (forgot/reset password, verify phone, account), cancel with refund preview, shared UI module, the 8 host pages | Done (approved) |
 | G9b | Admin console (navy sidebar, light content), review Report button | Done (approved) |
-| G9c | Demo seed and `docs/DEMO.md`, footer pages, README diagrams, Lighthouse and accessibility pass, traceability complete | Done (awaiting approval) |
+| G9c | Demo seed and `docs/DEMO.md`, footer pages, README diagrams, Lighthouse and accessibility pass, traceability complete | Done (approved) |
 | G10 | Optional AI track | Not started |
