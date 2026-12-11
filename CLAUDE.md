@@ -24,14 +24,15 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 | Create the virtualenv | `make venv` (Python 3.12) |
 | Tests with coverage | `make test` |
 | Lint / format | `make lint` / `make format` |
-| Types (strict, `app/`) | `make typecheck` |
+| Types (strict: `app/` and the seed, demo and benchmark scripts) | `make typecheck` |
 | Module boundaries | `make imports` |
 | All CI checks | `make check` |
 | Apply migrations | `make migrate` (the api container also migrates on start) |
 | New migration | `make makemigrations name="add users"` (review it; add triggers by hand) |
 | First admin | `make create-admin email=ops@example.com` (asks for the password) |
 | Scanner key for a listing's gate (printed once) | `make create-scanner listing=<id> [gate="Main gate"] [name="Guard phone"]` |
-| Seed data (20 hosts, 10,000 listings; idempotent) | `make seed` (stack running) |
+| Seed data (20 hosts, 10,000 listings, demo accounts, four weeks of activity; prints the demo gate's scanner key once) | `make seed` (stack running; stops the worker meanwhile) |
+| Demo passwords and a car parked past its booking (asks for one password) | `make demo` (after `make seed`; then follow `docs/DEMO.md`) |
 | Search latency benchmark | `SEARCH_REQUESTS_PER_MINUTE=100000 make up`, `make seed`, then `make bench` |
 | Load test (50 users, 70/20/10; writes test drivers, scanners, bookings) | as for the benchmark, then `make loadtest` (pass the same `API_PORT`) |
 | Prometheus (scrapes api and worker) | `docker compose --profile observability up -d prometheus`, http://127.0.0.1:9090 |
@@ -112,6 +113,6 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
 | G8a | Reviews, earnings/payouts, disputes, risk, admin API, metrics summary; rating, problem report, listing reviews and host earnings screens | Done (approved) |
 | G8b | Redis features, observability, Redis-degradation tests, load test | Done (approved) |
 | G9a | Account pages (forgot/reset password, verify phone, account), cancel with refund preview, shared UI module, the 8 host pages | Done (approved) |
-| G9b | Admin console (navy sidebar, light content), review Report button | Done (awaiting approval) |
-| G9c | Demo seed and `docs/DEMO.md`, footer pages, README diagrams, Lighthouse and accessibility pass, traceability complete | Not started |
+| G9b | Admin console (navy sidebar, light content), review Report button | Done (approved) |
+| G9c | Demo seed and `docs/DEMO.md`, footer pages, README diagrams, Lighthouse and accessibility pass, traceability complete | Done (awaiting approval) |
 | G10 | Optional AI track | Not started |

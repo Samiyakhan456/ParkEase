@@ -50,6 +50,8 @@ services:
       PUBLIC_BASE_URL: http://localhost:${API_PORT:-8000}
       # Raise for `make bench`: one client sends thousands of searches a minute.
       SEARCH_REQUESTS_PER_MINUTE: ${SEARCH_REQUESTS_PER_MINUTE:-120}
+      # `MOCK_PENALTY_FAIL=true make up`: the mock refuses late-fee charges (docs/DEMO.md).
+      MOCK_PENALTY_FAIL: ${MOCK_PENALTY_FAIL:-false}
     command: >
       sh -c "alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app"
@@ -61,6 +63,8 @@ services:
       - ./alembic:/srv/alembic
       - ./frontend:/srv/frontend
       - ./scripts/seed.py:/srv/scripts/seed.py:ro
+      - ./scripts/seed_activity.py:/srv/scripts/seed_activity.py:ro
+      - ./scripts/demo.py:/srv/scripts/demo.py:ro
       - uploads:/data
     depends_on:
       db:
@@ -84,6 +88,7 @@ services:
       PUBLIC_BASE_URL: http://localhost:${API_PORT:-8000}
       # The worker's /metrics, for Prometheus on this network (the port is not published).
       WORKER_METRICS_HOST: 0.0.0.0
+      MOCK_PENALTY_FAIL: ${MOCK_PENALTY_FAIL:-false}
     command: python -m app.worker
     volumes:
       - ./app:/srv/app

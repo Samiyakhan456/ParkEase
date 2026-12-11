@@ -1,9 +1,12 @@
-"""Seed data (spec 21.1): `make seed`, or `python -m scripts.seed [--listings N] [--hosts N]`.
+"""Seed data (spec 21.1): `make seed`, or
+`python -m scripts.seed [--listings N] [--hosts N] [--days N] [--drivers N] [--no-activity]`.
 
-Gate 3 part: about 20 verified hosts and 10,000 listings around SEED_CENTER_LAT/LNG (default
-Mumbai), with a realistic mix of types, vehicles, features, prices and capacities; about 95%
-are live. Drivers, bookings, reviews, disputes, risk flags and the demo gate and scanner join
-the seed in the gates that build those modules. Admins come from `make create-admin`.
+About 20 verified hosts and 10,000 listings around SEED_CENTER_LAT/LNG (default Mumbai), with a
+realistic mix of types, vehicles, features, prices and capacities; about 95% are live. Then
+`scripts/seed_activity.py`: the demo accounts (an admin, a host with a gate and scanner, a
+driver), about 50 drivers and four weeks of bookings, payments, entries and exits, reviews,
+disputes, payouts and risk flags, made by the real services (`--no-activity` skips them).
+Further admins come from `make create-admin`.
 
 * Idempotent and deterministic: a fixed random seed and name-based ids, so a second run
   inserts nothing and every run produces the same data.
@@ -11,7 +14,7 @@ the seed in the gates that build those modules. Admins come from `make create-ad
 * Rows are bulk-inserted (no audit rows or outbox events: nobody did anything to audit). The
   search cache cells of new listings are invalidated afterwards.
 * Everything is synthetic: around Mumbai the listings cluster on real neighbourhoods so the
-  map looks plausible, but titles, addresses and hosts are made up (DECISIONS D29).
+  map looks plausible, but titles, addresses and hosts are made up (DECISIONS D31).
 """
 
 import argparse
@@ -376,9 +379,12 @@ def _cell(location: str) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Seed hosts and listings (idempotent).")
+    parser = argparse.ArgumentParser(description="Seed hosts, listings and activity (idempotent).")
     parser.add_argument("--hosts", type=int, default=20)
     parser.add_argument("--listings", type=int, default=10_000)
+    parser.add_argument("--days", type=int, default=28, help="days of activity to replay")
+    parser.add_argument("--drivers", type=int, default=50)
+    parser.add_argument("--no-activity", action="store_true", help="hosts and listings only")
     args = parser.parse_args(argv)
     settings = get_settings()
     engine = make_engine(settings.database_url)
@@ -391,6 +397,17 @@ def main(argv: Sequence[str] | None = None) -> None:
             listings=args.listings,
             cache=GeoCache(redis_client, nearby_ttl_seconds=settings.nearby_cache_ttl_seconds),
         )
+        activity = None
+        if not args.no_activity:
+            from scripts.seed_activity import seed_activity  # needs the listings above
+
+            activity = seed_activity(
+                engine,
+                settings,
+                GeoCache(redis_client, nearby_ttl_seconds=settings.nearby_cache_ttl_seconds),
+                days=args.days,
+                drivers=args.drivers,
+            )
     finally:
         engine.dispose()
         if redis_client is not None:
@@ -400,6 +417,26 @@ def main(argv: Sequence[str] | None = None) -> None:
         f"Listings: {report.listings} ({report.listings_new} new), {report.live} live, "
         f"around {settings.seed_center_lat}, {settings.seed_center_lng}."
     )
+    if activity is None:
+        return
+    statuses = ", ".join(f"{status} {count}" for status, count in activity.bookings.items())
+    disputes = ", ".join(f"{status} {count}" for status, count in activity.disputes.items())
+    print(
+        ("Activity: replayed now. " if activity.seeded else "Activity: already seeded. ")
+        + f"In the database: {sum(activity.bookings.values())} bookings ({statuses}). "
+        f"Reviews: {activity.reviews}. Disputes: {disputes or 'none'}. "
+        f"Risk flags: {activity.risk_flags}. Payouts: {activity.payouts}."
+    )
+    if activity.refused:
+        print(
+            "Refused while replaying (expected now and then): "
+            + ", ".join(f"{reason} {count}" for reason, count in sorted(activity.refused.items()))
+        )
+    if activity.scanner_key:
+        print(
+            "Scanner key for the demo gate (shown once; the scanner page asks for it): "
+            + activity.scanner_key
+        )
 
 
 if __name__ == "__main__":

@@ -21,6 +21,11 @@ DEFAULT_BOOKING = {
     "cancellation": {"full_refund_hours_before": 2, "partial_refund_bps": 5000},
     "overstay": {"grace_minutes": 10, "block_minutes": 15, "fee_per_block_paise": 5000},
 }
+DEFAULT_HOSTING = {
+    "commission_bps": 1000,
+    "min_payout_paise": 10_000,
+    "late_fee_host_share_bps": 8000,
+}
 
 
 def test_public_config_gives_the_map_and_search_defaults(client: TestClient) -> None:
@@ -36,6 +41,7 @@ def test_public_config_gives_the_map_and_search_defaults(client: TestClient) -> 
             "max_page_size": 100,
         },
         "booking": DEFAULT_BOOKING,
+        "hosting": DEFAULT_HOSTING,
         "place_search_enabled": False,
     }
 
@@ -52,10 +58,13 @@ def test_public_booking_terms_follow_platform_config(
                     value={"full_refund_hours_before": 24, "partial_refund_bps": 2500},
                 ),
                 PlatformConfigEntry(key="penalty_policy", value={"grace_minutes": "soon"}),
+                PlatformConfigEntry(key="commission_bps_default", value=1200),
             ]
         )
         session.commit()
-    booking = client.get("/api/v1/config/public").json()["booking"]
+    body = client.get("/api/v1/config/public").json()
+    booking = body["booking"]
+    assert body["hosting"]["commission_bps"] == 1200  # the Fees page shows the current rate
     assert booking["hold_minutes"] == 15
     assert booking["cancellation"] == {"full_refund_hours_before": 24, "partial_refund_bps": 2500}
     # A malformed row is ignored (and logged): the default stays in force.

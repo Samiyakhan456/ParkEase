@@ -23,7 +23,15 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["app", "scripts/seed.py", "scripts/bench_search.py"]
+files = [
+    "app",
+    "scripts/seed.py",
+    "scripts/seed_activity.py",
+    "scripts/demo.py",
+    "scripts/bench_search.py",
+]
+# Scripts import each other as `scripts.seed`: name modules from the project root (Gate 9c).
+explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]

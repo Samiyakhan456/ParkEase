@@ -1,8 +1,9 @@
 """`GET /api/v1/config/public` (spec 14.3): settings the browser needs before its first call.
 
 Only values that are safe to publish: map defaults, currency, search limits, the booking
-limits and the current cancellation and overstay terms (spec 14.3). A booking keeps the terms
-of the moment it was made (its `pricing_snapshot`).
+limits, the current cancellation and overstay terms (spec 14.3), and the hosting terms shown
+on the Fees page (default commission, minimum payout, the host's share of late fees; DECISIONS
+D86). A booking keeps the terms of the moment it was made (its `pricing_snapshot`).
 """
 
 from fastapi import APIRouter, Request
@@ -43,11 +44,18 @@ class BookingLimits(BaseModel):
     overstay: PenaltyPolicy
 
 
+class HostingTerms(BaseModel):
+    commission_bps: int  # the default; a host may have their own rate
+    min_payout_paise: int
+    late_fee_host_share_bps: int
+
+
 class PublicConfig(BaseModel):
     currency: str
     map: MapDefaults
     search: SearchLimits
     booking: BookingLimits
+    hosting: HostingTerms
     place_search_enabled: bool
 
 
@@ -83,6 +91,11 @@ def public_config(request: Request, session: SessionDep) -> PublicConfig:
             hold_minutes=policies.reservation_ttl_minutes,
             cancellation=policies.cancellation_policy,
             overstay=policies.penalty_policy,
+        ),
+        hosting=HostingTerms(
+            commission_bps=policies.commission_bps_default,
+            min_payout_paise=policies.min_payout_paise,
+            late_fee_host_share_bps=policies.penalty_host_share_bps,
         ),
         place_search_enabled=settings.geocoder != "none",
     )

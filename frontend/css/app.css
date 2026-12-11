@@ -11,6 +11,12 @@
   --header-height: 68px;
 }
 
+/* The main area fills the screen below the header, so the footer starts below the fold and
+   does not jump while the page's content loads (Lighthouse layout shift, Gate 9c). */
+.app-page > main {
+  min-height: calc(100vh - var(--header-height));
+}
+
 /* The hidden attribute always wins over a component's display value. */
 [hidden] {
   display: none !important;

@@ -6,10 +6,12 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 9b of 9** (the admin console under `/admin/`: users, hosts, listings with
-reported reviews, bookings, payments with late fees and payouts, disputes, risk flags, access
-logs, the audit log, settings and metrics, and "Report" under each review on a listing) on top
-of Gate 9a (the account pages: forgot and reset password, phone verification and
+Status: **Gate 9c of 9** (demo data made by the real services, `make demo` and the demo
+script `docs/DEMO.md`, the footer pages, the diagrams below, the Lighthouse and accessibility
+pass and a complete traceability check) on top of Gate 9b (the admin console under `/admin/`:
+users, hosts, listings with reported reviews, bookings, payments with late fees and payouts,
+disputes, risk flags, access logs, the audit log, settings and metrics, and "Report" under each
+review on a listing), Gate 9a (the account pages: forgot and reset password, phone verification and
 the account page; cancelling from My bookings with the refund shown first; a header menu on
 narrower screens; and the eight host pages: dashboard, verification, listings, the listing
 editor, opening hours, bookings, gates and scanners, and access logs), the Redis
@@ -17,7 +19,8 @@ keys of spec 13, observability, Redis-degradation tests and the load test (Gate 
 disputes, earnings and payouts, risk rules and the admin API (Gate 8a), late fees and notifications (Gate 7), QR entry passes
 and the gate scanner (Gate 6), payments through a mock provider (Gate 5), bookings and
 availability (Gate 4), map search and seed data (Gate 3), hosts and listings (Gate 2),
-accounts and roles (Gate 1), the scaffold and the landing page. The demo data, footer pages, diagrams and the Lighthouse and accessibility pass are Gate 9c. See `CLAUDE.md` for the gate checklist and
+accounts and roles (Gate 1), the scaffold and the landing page. The optional AI track
+(Gate 10) is not started. See `CLAUDE.md` for the gate checklist and
 `ParkEase_Technical_Specification.md` for the full specification.
 
 ## Stack
@@ -49,9 +52,16 @@ make up          # db, redis, mailpit, api and worker; the API migrates the data
 - Listing photos: `/media/...`; verification documents are never served statically
 
 ```bash
-make seed                                 # 20 hosts and 10,000 listings around Mumbai (idempotent)
-make create-admin email=ops@example.com   # first admin account; asks for the password
+make seed    # 20 hosts, 10,000 listings around Mumbai, the demo accounts and four weeks of activity
+make demo    # asks for one password for the three demo accounts; parks a car past its booking
 ```
+
+`make seed` stops the worker while it runs and starts it again; the activity is made once
+(later runs add nothing) and it prints the demo gate's scanner key once. The demo accounts are
+`demo.driver@parkease.test`, `demo.host@parkease.test` and `demo.admin@parkease.test`, with
+the password you type at `make demo`. **`docs/DEMO.md` is a click-by-click demo script**: a
+booking, a late exit at the gate, a late fee the card refuses, and the host's and admin's
+views. Other admins: `make create-admin email=ops@example.com` (asks for the password).
 
 Then open http://localhost:8000/search.html: search a place or pincode, use your location, or
 move the map and press "Search this area". Set "When" to see only spaces free at that time,
@@ -283,6 +293,124 @@ busiest search areas of the last hour (D72, D73). Every action that the API audi
 reason. Make the first admin with `make create-admin`; an admin who signs in lands on the
 console.
 
+## Diagrams
+
+**Architecture.** One FastAPI application serves the API and the static site; a worker process
+reacts to the outbox and runs the scheduled jobs. Modules talk through services and events,
+never each other's tables (spec 6.2, enforced by import-linter).
+
+```mermaid
+flowchart LR
+  subgraph browser["Browser"]
+    site["Site: HTML, CSS, ES modules"]
+    scanner["Gate scanner page<br/>(the guard's phone)"]
+  end
+  subgraph app["FastAPI application"]
+    routers["Routers"] --> services["Module services<br/>identity, host, listing, geo, availability,<br/>booking, payment, access, notification,<br/>review, dispute, earnings, risk, admin"]
+  end
+  site -- "/api/v1, JSON" --> routers
+  scanner -- "scan with the device key" --> routers
+  services -- "rows, audit and outbox<br/>in one transaction" --> pg[("PostgreSQL 16<br/>+ PostGIS")]
+  services -. "search cache, locks,<br/>rate limits (optional)" .-> redis[("Redis 7")]
+  worker["Worker: outbox dispatcher<br/>and periodic jobs"] -- "claims events,<br/>runs jobs" --> pg
+  worker -.-> redis
+  services -- "intents, refunds" --> provider["Payment provider<br/>(mock gateway)"]
+  provider -- "signed webhooks" --> routers
+  worker -- "late fees, payouts" --> provider
+  worker -- "email and SMS" --> mail["Mailpit in development"]
+  services -- "place search" --> nominatim["OpenStreetMap Nominatim"]
+  site -- "map tiles" --> tiles["OpenStreetMap tiles"]
+```
+
+**Data model** (the domain tables and their keys; also `audit_logs`, `outbox_events`,
+`idempotency_keys`, `job_runs`, `platform_config`, `risk_signals`, `risk_flags`,
+`search_events`, `analytics_events` and the identity tokens).
+
+```mermaid
+erDiagram
+  USERS ||--o{ USER_ROLES : has
+  USERS ||--o| HOSTS : "hosts as"
+  HOSTS ||--o{ HOST_DOCUMENTS : uploads
+  HOSTS ||--o{ PARKING_SPOTS : lists
+  PARKING_SPOTS ||--o{ PARKING_SPOT_IMAGES : shows
+  PARKING_SPOTS ||--o{ AVAILABILITY_RULES : "open by"
+  PARKING_SPOTS ||--o{ AVAILABILITY_BLOCKS : "closed by"
+  PARKING_SPOTS ||--o{ GATES : has
+  GATES ||--o{ SCANNER_DEVICES : has
+  USERS ||--o{ BOOKINGS : makes
+  PARKING_SPOTS ||--o{ BOOKINGS : "booked in"
+  BOOKINGS ||--o{ BOOKING_STATUS_HISTORY : records
+  BOOKINGS ||--o{ PAYMENTS : "paid by"
+  PAYMENTS ||--o{ PAYMENT_EVENTS : logs
+  PAYMENTS ||--o{ LEDGER_ENTRIES : posts
+  BOOKINGS ||--o| QR_CREDENTIALS : "entry pass"
+  BOOKINGS ||--o{ ENTRY_LOGS : "scanned in"
+  GATES ||--o{ ENTRY_LOGS : at
+  BOOKINGS ||--o| REVIEWS : "rated in"
+  REVIEWS ||--o{ REVIEW_REPORTS : "reported in"
+  BOOKINGS ||--o{ DISPUTES : "disputed in"
+  HOSTS ||--o{ PAYOUTS : receives
+  PAYOUTS ||--o{ PAYOUT_ITEMS : includes
+  BOOKINGS ||--o{ PAYOUT_ITEMS : "paid out in"
+  USERS ||--o{ NOTIFICATIONS : receives
+  PARKING_SPOTS {
+    uuid id PK
+    uuid host_id FK
+    geography location "Point, SRID 4326"
+    int price_hourly_paise
+    int capacity
+    text verification_status
+  }
+  BOOKINGS {
+    uuid id PK
+    uuid user_id FK
+    uuid spot_id FK
+    int slot_index
+    text status
+    timestamptz start_time
+    timestamptz end_time
+    int amount_paise
+    int late_fee_paise
+  }
+  PAYMENTS {
+    uuid id PK
+    uuid booking_id FK
+    text payment_type "BOOKING, PENALTY, REFUND"
+    text status
+    int amount_paise
+  }
+  LEDGER_ENTRIES {
+    bigint id PK
+    uuid payment_id FK
+    text account
+    text entry_type
+    int amount_paise
+  }
+```
+
+**Booking states** (spec 8.6; `TRANSITIONS` in `app/modules/booking/service.py`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> PENDING: reserve (the space is held while the driver pays)
+  PENDING --> CONFIRMED: payment captured
+  PENDING --> FAILED: payment refused
+  PENDING --> EXPIRED: hold ran out unpaid
+  PENDING --> CANCELLED: cancelled before paying
+  EXPIRED --> CONFIRMED: late payment, a space still free (D47)
+  CONFIRMED --> CHECKED_IN: entry scan or override
+  CONFIRMED --> CANCELLED: cancelled (refund by the policy; none once started)
+  CHECKED_IN --> COMPLETED: exit scan or override (late fee if overstayed)
+  COMPLETED --> [*]
+  CANCELLED --> [*]
+  FAILED --> [*]
+  EXPIRED --> [*]
+  note right of CONFIRMED
+    A no-show stays CONFIRMED and is marked
+    once its pass has expired unused (D75).
+  end note
+```
+
 ## Layout
 
 ```
@@ -323,22 +451,24 @@ app/worker.py    worker process: outbox dispatcher and periodic jobs (reservatio
                  /metrics
 alembic/         migrations
 frontend/        static site: landing, search, listing, account pages, checkout, My
-                 bookings and Notifications pages, the eight host pages (host/), and the
-                 guard's scanner/; js/ui.js and js/host.js are the shared pieces; vendor/
-                 holds Leaflet and jsQR
+                 bookings and Notifications pages, the footer pages (about, faq, contact,
+                 terms, privacy, fees), the eight host pages (host/), the admin console
+                 (admin/) and the guard's scanner/; js/ui.js, js/host.js and js/admin.js
+                 are the shared pieces; vendor/ holds Leaflet and jsQR
 tests/           unit/, integration/, architecture/
-docs/            DECISIONS.md, TRACEABILITY.md
+docs/            DECISIONS.md, TRACEABILITY.md, DEMO.md (the demo script)
 docker/          PostGIS image, Prometheus config
-scripts/         seed.py (make seed), bench_search.py (make bench), load_test.py (make
-                 loadtest); hero/ built the landing page's hero images
+scripts/         seed.py and seed_activity.py (make seed), demo.py (make demo),
+                 bench_search.py (make bench), load_test.py (make loadtest); hero/ built
+                 the landing page's hero images
 ```
 
 ## Results
 
-| Check | Result (Gate 8b) |
+| Check | Result (Gate 9c) |
 |---|---|
-| Tests | 1,042 passed, none skipped (Gate 8a: 997, Gate 7: 899, Gate 6: 846, Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 885 s with coverage |
-| Coverage (`app/`) | 98% (Gate 8b's new code: after-commit hooks, the worker's metrics server, the outbox and periodic jobs 100%, Redis client 99%, worker 98%, locks 96%, hot zones 93%, the pass copy 91%: the uncovered lines handle Redis failing between two commands of one operation, an unreadable cached pass, and the worker's shutdown, which runs in a subprocess the coverage does not follow) |
+| Tests | 1,094 passed, none skipped (Gate 9b: 1,069, Gate 8b: 1,042, Gate 8a: 997, Gate 7: 899, Gate 6: 846, Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 1,060 s with coverage |
+| Coverage (`app/`) | 98% (Gate 9c's changes in `app/`: the public configuration 100%, the identity service 99%, the worker 98%. The seed and demo scripts run in their integration tests but are outside `app/`, so outside this figure. Gate 8b's new code: after-commit hooks, the worker's metrics server, the outbox and periodic jobs 100%, Redis client 99%, worker 98%, locks 96%, hot zones 93%, the pass copy 91%: the uncovered lines handle Redis failing between two commands of one operation, an unreadable cached pass, and the worker's shutdown, which runs in a subprocess the coverage does not follow) |
 | Reviews (spec 8.11) | only the driver of a completed booking reviews it, once (two racing submissions make one); ratings recomputed with each review, hide and restore; 8 reviews of one listing arriving at the same moment all counted; host rating weighted by review count; first names only in public |
 | Disputes and earnings (spec 8.12, 8.15) | an open dispute holds the host's earnings and keeps them out of payouts; resolving with a refund pays it once and releases the rest; rejecting releases it all; disputes close 7 days after the end; one active per booking (racing openers make one) |
 | Payouts (EARN-R1, R3) | only completed, undisputed bookings; one item per booking; the minimum; a suspended host waits; a refund after a payout is netted from the next; a refused transfer leaves the money available; a payout whose worker died is sent again with the same provider key; four payout runs at once pay once; weekly jobs run once a week whatever the number of workers |
@@ -362,10 +492,31 @@ scripts/         seed.py (make seed), bench_search.py (make bench), load_test.py
 | Permission matrix (spec 3.2) | all 32 cells tested |
 | State machines | every booking transition (all 49 status pairs, checked against the spec's table), host verification (18 pairs) and listing moderation (12 pairs) tested |
 | Lint, format, mypy strict (`app/` and the scripts), import contracts (3), `alembic check` | all pass |
-| Seed (Gate 3) | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing |
-| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline. Gate 6: after paying, checkout showed the pass, and its QR image decoded (jsQR and the browser's BarcodeDetector) to exactly the pass token; My bookings listed both bookings and opened and closed the pass dialog by keyboard, focus returning to its button; at 360 px the header fits with the bookings icon. The scanner (1280, 375 and 360 px): a wrong key refused; the camera loop with a test video stream, through BarcodeDetector and through jsQR, granted an entry and did not resend a pass held in view; pasted passes (garbage, forged, entry, exit, a second exit: "already left"); override shown to a driver as "Log in as host", then done as the host with a reason; a revoked key returned the scanner to sign-in; the only console error was the deliberate wrong key's 401. Gate 7 (a driver with seven late exits: fees charged, one failed with a retry time, one waived): the bell's count on every page; the Notifications page newest first with unread rows marked, opening one marks it read and follows its link, "Mark all as read" clears the list and the bell, and Back shows the current state (a stale cached answer was found here and fixed, D65); My bookings shows each fee as charged, still due with the next attempt's time, or waived; at 1280 px and 360 px with no horizontal scroll (the header's Log out pill wrapped at 360 px and was fixed); the console showed two 401 answers from earlier page loads and no other errors. Gate 8a (a driver with five bookings at one listing, its host, payouts and a resolved problem report): My bookings at 1280 px offers "Rate your stay" and "Report a problem" where they apply; both forms refuse empty input, send, redraw the card with its note ("You rated this stay 5 out of 5", the report's state) and move the focus to it; Escape and Cancel close them. The listing page shows the rating, the star bars and the reviews. The host's earnings page shows figures that add up (₹600 paid, −₹58 fee, −₹20 refund, ₹522 earned; ₹270 on hold; ₹162 paid out), reloads when the period changes, and tells a driver "This page is for hosts". All three at 1280 px and 360 px with no horizontal scroll (the earnings table's phone cards ran a booking's title, dates and status together; fixed). Console: 401 answers from earlier page loads and the driver's expected 403 only |
-| `make up` + `make check` from a clean copy (fresh virtualenv and volumes) | pass (Gate 8b): the files to be committed, exported to a new folder with `.env` copied from `.env.example`, started with fresh volumes; the database migrated to 0014 on start and seeded 10,000 listings (9,556 live). The load test against it (60 s, then 30 s): 0 errors, p95 search 30.2 ms, standard API 23.3 ms, scans 25.3 ms; no 5xx answers, no tracebacks, and no email addresses, tokens or secrets in the API and worker logs; the worker's log lines for each event carry the request id of the API call behind it. Prometheus scraped the API and the worker (`parkease_redis_up` 1 on both). This check found that a `.env` copied from `.env.example` set `METRICS_TOKEN` to its comment, so Prometheus was refused (D80); fixed, with a test. The same copy's fresh virtualenv ran `make check`: 1,042 passed |
+| Seed (Gate 3, activity Gate 9c) | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing. With the activity (D84): about 50 drivers and four weeks replayed through the services in about 11 s on the development stack, bookings in every status, with their payments, ledger entries, passes, scans, late fees, refunds, reviews, three disputes, a review report, weekly payouts and risk flags; no email or text sent; a second run adds nothing |
+| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline. Gate 6: after paying, checkout showed the pass, and its QR image decoded (jsQR and the browser's BarcodeDetector) to exactly the pass token; My bookings listed both bookings and opened and closed the pass dialog by keyboard, focus returning to its button; at 360 px the header fits with the bookings icon. The scanner (1280, 375 and 360 px): a wrong key refused; the camera loop with a test video stream, through BarcodeDetector and through jsQR, granted an entry and did not resend a pass held in view; pasted passes (garbage, forged, entry, exit, a second exit: "already left"); override shown to a driver as "Log in as host", then done as the host with a reason; a revoked key returned the scanner to sign-in; the only console error was the deliberate wrong key's 401. Gate 7 (a driver with seven late exits: fees charged, one failed with a retry time, one waived): the bell's count on every page; the Notifications page newest first with unread rows marked, opening one marks it read and follows its link, "Mark all as read" clears the list and the bell, and Back shows the current state (a stale cached answer was found here and fixed, D65); My bookings shows each fee as charged, still due with the next attempt's time, or waived; at 1280 px and 360 px with no horizontal scroll (the header's Log out pill wrapped at 360 px and was fixed); the console showed two 401 answers from earlier page loads and no other errors. Gate 8a (a driver with five bookings at one listing, its host, payouts and a resolved problem report): My bookings at 1280 px offers "Rate your stay" and "Report a problem" where they apply; both forms refuse empty input, send, redraw the card with its note ("You rated this stay 5 out of 5", the report's state) and move the focus to it; Escape and Cancel close them. The listing page shows the rating, the star bars and the reviews. The host's earnings page shows figures that add up (₹600 paid, −₹58 fee, −₹20 refund, ₹522 earned; ₹270 on hold; ₹162 paid out), reloads when the period changes, and tells a driver "This page is for hosts". All three at 1280 px and 360 px with no horizontal scroll (the earnings table's phone cards ran a booking's title, dates and status together; fixed). Console: 401 answers from earlier page loads and the driver's expected 403 only. Gate 9c (spec 15.7), scripted in Chrome against the seeded development stack: all 41 pages (public, driver, host, admin, scanner) at 360 px with no horizontal scroll; every visible link, button and field reached by Tab (the FAQ with its answers open); no failed request or console error; the same pages loaded with Redis stopped (`/readyz` degraded) with the same result. The reset page's "needs the link" message is expected without a token. `docs/DEMO.md` followed end to end in the in-app browser: booking and payment, cancel with the refund shown, a late exit charged ₹150, a refused late-fee charge leaving the exit in place, and the host and admin views |
+| `make up` + `make seed` + `make demo` + `make check` from a clean copy (fresh virtualenv and volumes) | pass (Gate 9c): the files to be committed, exported to a new folder with `.env` copied from `.env.example`, started with fresh volumes (migrated to 0014 on start). `make seed` made 10,000 listings (9,556 live) and replayed the activity in about 12 s: 237 bookings in every status, 90 reviews, three disputes (open, under review, resolved), one reported review, 33 payouts with this week's run recorded, and flags from all four seeded risk rules; 12 bookings were refused for want of a space and listed. No notification or email was made, and the restarted worker paid nothing again. `make demo` set the typed password (the demo driver then signed in) and parked the car 40 minutes past its booking. No traceback, 5xx answer, email address, token, password or key in the API, worker or seed output. The copy's fresh virtualenv ran `make check`: 1,094 passed. (Gate 8b: the load test against a clean copy, 0 errors, p95 search 30.2 ms; it found D80.) The API ran on port 8001: 8000 is taken by another project on this Mac |
 | CI | workflow written; not yet run on GitHub (no remote) |
+
+**Lighthouse** (spec 15.7; Lighthouse 13.8.0 in Chrome, its default mobile emulation, against
+the development stack with seed data; signed-in pages audited after logging in through the
+page; D87):
+
+| Pages | Accessibility | Performance | Best practices | SEO |
+|---|---|---|---|---|
+| Landing | 100 | 99 | 100 | 100 |
+| Search | 100 | 80 | 96 | 100 |
+| Listing | 100 | 87 | 100 | 100 |
+| Checkout (signed in) | 100 | 86 | 100 | 60 |
+| Log in, register, forgot, reset | 100 | 100 | 100 | 60–100 |
+| Footer pages (6) | 100 | 95–100 | 100 | 100 |
+| My bookings, notifications, account, verify phone | 100 | 100 | 100 | 60 |
+| Host pages (9) | 100 | 99–100 | 100 | 60–63 |
+| Admin console (13) | 100 | 98–99 | 100 | 60 |
+| Gate scanner | 100 | 99 | 100 | 60 |
+
+SEO 60 is the "not crawlable" audit: signed-in pages, the reset page and the scanner carry
+`noindex` on purpose. Search's best-practices 96 is OpenStreetMap's 256 px tiles on a
+high-density screen.
 
 **Concurrency** (spec 10, `tests/integration/test_booking_concurrency.py`). 100 drivers book the
 same space for the same time at the same moment: a real uvicorn server and real PostgreSQL, 100
@@ -454,8 +605,11 @@ three were fixed (D78) and the run above, made after the fix, had no failed even
   is an HttpOnly cookie (F4).
 - In this Colima setup the API's auto-reload did not pick up changed code during Gate 4;
   `docker compose restart api` (and `worker`) does.
-- The footer's pages (about, FAQs, contact, terms, privacy, fees) come in Gate 9c and answer
-  with a JSON 404 until then.
+- The footer's Terms, Privacy and Contact pages say plainly that this is a demo project
+  without legal terms, a privacy policy or a contact address (F10).
+- Seeded history is replayed through the services with the clock set back, but audit rows
+  take their time from the database, so seeded entries in the audit log show when the seed
+  ran (D84). The demo accounts have no password until `make demo` (D85).
 - The admin console's tables are for a desk: on a phone they scroll sideways inside their box.
   Its lists page by 50; the host and listing queues have no total count (the API gives none).
 - The verification history on the host's page is built from the dates the profile keeps, so
@@ -468,8 +622,12 @@ three were fixed (D78) and the run above, made after the fix, had no failed even
   self-hosted provider and a contact address in `GEOCODER_USER_AGENT`.
 - The seed data is synthetic. About 0.3% of seeded listings sit on small ponds or pools inside
   neighbourhoods (none in the sea, creeks, rivers or lakes; D31).
-- Lighthouse has not been run yet (spec 15.7; Gate 9c). The pages were checked by hand in
-  the in-app browser (Chromium) at 1280 px and 360 px, not in Safari or Firefox.
+- Lighthouse ran in Chrome only (desktop Chrome, mobile emulation), and the pages were checked
+  in Chromium at 1280 px and 360 px, not in Safari or Firefox. The 360 px, keyboard and
+  Redis-stopped checks of Gate 9c were scripts run against the development stack; they are
+  not part of the repository or CI.
+- The search page's performance score (80) waits on the map and OpenStreetMap's tiles, which
+  are served at 256 px also to high-density screens.
 - Files are stored on local disk (a Docker volume); there is no object storage or virus scan.
 - Reinstating a suspended host or account does not switch their listings back on; the host
   does that.
@@ -482,4 +640,4 @@ three were fixed (D78) and the run above, made after the fix, had no failed even
 
 ## Licence
 
-Not yet chosen.
+MIT: see `LICENSE`. The vendored libraries keep their own licences (`frontend/vendor/README.md`).

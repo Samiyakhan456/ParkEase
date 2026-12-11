@@ -115,3 +115,17 @@ def test_every_imported_name_is_exported_by_its_module() -> None:
                 if name and name not in exported:
                     problems.append(f"{script.name}: {source} has no export {name}")
     assert problems == []
+
+
+def test_every_figure_on_the_fees_page_has_a_value_and_none_is_typed_in() -> None:
+    # fees.html holds the sentences, fees.js fills each [data-fee] slot from GET /config/public
+    # (D86): a slot with no value would show empty, and a number typed into the page could go
+    # stale when an admin changes the settings.
+    page = (FRONTEND / "fees.html").read_text()
+    slots = set(re.findall(r'data-fee="(\w+)"', page))
+    script = (FRONTEND / "js" / "pages" / "fees.js").read_text()
+    body = script[script.index("function values(") :]
+    filled = set(re.findall(r"^\s{4}(\w+):", body[: body.index("};")], re.M))
+    assert slots and slots == filled
+    terms = page[page.index("<div data-terms") :]
+    assert not re.search(r"₹\s?\d|\d+\s?(?:%|minutes?|hours?)\b", terms)

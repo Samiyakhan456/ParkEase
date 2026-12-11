@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.audit import AuditLog
 from app.core.config import get_settings
-from app.modules.identity import cli
+from app.core.errors import AppError
+from app.modules.identity import cli, service
 from app.modules.identity.models import User
 from app.modules.identity.router import REFRESH_COOKIE
 from tests.conftest import RecordingMessenger
@@ -122,3 +123,32 @@ def test_no_password_token_or_code_is_ever_logged(
     assert '"event": "request"' in logs  # the logs were captured
     for secret in (password, access_token, first_refresh, code, reset_token):
         assert secret not in logs
+
+
+def test_set_password_signs_the_accounts_out_and_skips_unknown_emails(
+    session_factory: sessionmaker[Session], client: TestClient
+) -> None:
+    """The operator command behind `make demo` (Gate 9c)."""
+    create_user(session_factory, email="kavya@example.com")
+    client.post(
+        "/api/v1/auth/register",
+        json={"name": "Rohan", "email": "rohan@example.com", "password": ADMIN_PASSWORD},
+    )
+    with session_factory() as session:
+        count = service.set_password(
+            session,
+            emails=["Kavya@Example.com", "rohan@example.com", "nobody@example.com"],
+            password="a-new-pass-phrase",
+        )
+    assert count == 2
+    assert client.post("/api/v1/auth/refresh").status_code == 401  # signed out
+    for email in ("kavya@example.com", "rohan@example.com"):
+        signed_in = client.post(
+            "/api/v1/auth/login", json={"identifier": email, "password": "a-new-pass-phrase"}
+        )
+        assert signed_in.status_code == 200
+    with session_factory() as session:
+        actions = session.execute(select(AuditLog.action)).scalars().all()
+        assert actions.count("user.password_set") == 2
+        with pytest.raises(AppError):
+            service.set_password(session, emails=["kavya@example.com"], password="short")

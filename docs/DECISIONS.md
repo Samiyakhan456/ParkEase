@@ -1122,6 +1122,71 @@ its reason) and, once verified, the verification date. Earlier outcomes are not 
 rejected and then verified sees only the latest. A history table can come later if the
 admin console (Gate 9b) needs one.
 
+### D84. Seeded activity is replayed through the services (spec 21.1, Gate 9c)
+Spec 21.1 asks for bookings in every status, reviews, disputes and risk flags. Writing those
+rows directly would let payments, ledger entries, passes, access logs, earnings and flags
+disagree with what the code writes, so `scripts/seed_activity.py` replays four weeks through
+the real services instead.
+- **Clock and outbox:** each step runs with `app.core.clock` frozen at its time (a booking
+  made, paid through the mock gateway, scanned in and out, cancelled, reviewed, disputed), and
+  the seed then dispatches the outbox itself, so handlers run at the replayed time too. The
+  worker must not run meanwhile: `make seed` stops it and starts it again afterwards.
+- **No messages:** the notification handlers are left out of the replay, so the history sends
+  no email or text and Mailpit shows only what happens during a demo.
+- **Mix** (`--drivers 50`, `--days 28`; `--no-activity` skips it): per booking, completed 64,
+  late exit with its fee 9, cancelled 10, no-show 4, never paid 8, card refused 5 (weights).
+  The last four drivers act out the risk rules (a duplicate booking, three refused payments,
+  frequent cancelling) and five bad scans hit the demo gate. Today: three monthly bookings
+  parked now, ten for the coming days and one hold waiting for payment. A booking the services
+  refuse (no space free) is skipped and listed in the output.
+- **Weekly payouts** run on each Monday of the replay. The seed records the week's run in
+  `job_runs` as the worker would: without it the running worker paid the current week again
+  after the seed (found on the development stack, with "Payout sent" emails).
+- **Disputes and reports:** three disputes (open, under review, resolved with half the amount
+  refunded) and one report of a low review, at least two days after the stay.
+- **Demo listing:** the demo host's listing sits in Bandra Kurla Complex where a place search
+  for "Bandra Kurla Complex" lists it first (about 50 m from the point OpenStreetMap returns),
+  so `docs/DEMO.md` can start from a typed place.
+- **Times:** audit rows take their time from the database (`server_default now()`), so seeded
+  audit entries show when the seed ran, not the replayed time. Everything else carries the
+  replayed time.
+- **Runs once:** when seeded drivers already have bookings, the activity step only reports.
+  Re-running a replay on top of four weeks of history would double it.
+
+### D85. Demo passwords are typed at `make demo` (Gate 9c; owner's choice "You type one")
+The demo admin, host and driver are made without a usable password, like every seed account
+(D31). `make demo` asks for one password (hidden, twice, at least 10 characters) and sets it on
+the three accounts through `identity_service.set_password`: one transaction, one audit row
+(`user.password_set`, by the system), and their refresh tokens revoked. It is written nowhere
+else. Alternatives: a fixed password in the docs (a known password on any copy left running)
+or a printed random one (it would sit in terminal scroll-back and logs).
+`make demo` also parks the demo driver's car past its booking (booked 2 h 50 min ago, ending
+40 min ago), so the guard can show a late exit at once. The scanner key is stored only as a
+hash, so the car goes in by the host's override with a reason, as a guard would let in a driver
+whose phone is flat; the host's access log shows it as "Let in by hand". Running `make demo`
+again changes the password and keeps a car that is still parked.
+
+### D86. The hosting terms are in the public configuration (Gate 9c)
+The Fees page (F10) shows current numbers instead of typed ones, so `GET /config/public` adds
+`hosting`: the standard commission (`commission_bps_default`), the minimum payout and the
+host's share of late fees, read from platform settings like the booking terms (D30, D37).
+Per-host or per-listing commission rates are not public; the page says a host may have its own
+rate and that Earnings shows the commission on each booking.
+
+### D87. Lighthouse findings fixed at Gate 9c (spec 15.7)
+Lighthouse 13.8.0 (run with `npx` against the installed Chrome; nothing added to the project)
+scored accessibility 100 on every page. Two other findings were fixed: every page asked for
+`/favicon.ico` and logged a 404 (now the header's mark, drawn as a 16, 32 and 48 px icon), and
+on app pages the footer jumped down while content loaded (layout shift 0.32 on the listing
+page), so the main area now fills the screen below the header. Left as they are: SEO "not
+crawlable" on signed-in pages, the scanner and the reset page (they carry `noindex` on purpose),
+OpenStreetMap tiles shown at 256 px on high-density screens (the tile server's size), and the
+search page's largest paint waiting for the map.
+
+### D88. Licence (Gate 9c; owner's choice "MIT")
+The project is under the MIT licence (`LICENSE`). Vendored libraries keep their own licences
+(`frontend/vendor/README.md`).
+
 ## Frontend (decided with the owner)
 
 ### F1. Visual design departs from spec 15.2/15.3
@@ -1359,3 +1424,14 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
   other pages (a booking's driver, an audit entry's actor) open that user.
 - The access-log action and reason labels moved from the host access-log page to `js/host.js`
   so the admin access-log page uses the same words.
+
+### F10. Footer pages (Gate 9c; owner's choice "Short honest pages")
+- **About, FAQ and Fees** have real content. Fees is filled from the current platform settings
+  (D86): hold time, refund policy, grace period and late fee, commission, minimum payout and the
+  host's share of late fees. Its sentences are in the page and only the figures are filled in;
+  if the settings cannot be loaded the figures are hidden and a "Try again" panel shows, rather
+  than guessed numbers.
+- **Terms, Privacy and Contact** say plainly that this is a demo project without legal terms,
+  a privacy policy or a contact address yet, and describe what the demo does with data.
+- The pages use the app header and footer, a narrow reading column and the landing theme; the
+  FAQ uses native disclosure elements, so it needs no script and works with the keyboard.

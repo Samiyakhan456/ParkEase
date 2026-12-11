@@ -125,7 +125,7 @@ def test_seed_command_line(
     clean_db: None,
 ) -> None:
     monkeypatch.setattr(seed_script, "get_settings", lambda: settings)
-    seed_script.main(["--hosts", "2", "--listings", "25"])
+    seed_script.main(["--hosts", "2", "--listings", "25", "--no-activity"])
     output = capsys.readouterr().out
     assert "Hosts: 2 (2 new). Listings: 25 (25 new)" in output
     with engine.connect() as connection:

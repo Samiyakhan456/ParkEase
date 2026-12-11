@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fees and penalties | ParkEase</title>
+  <meta name="description" content="What drivers and hosts pay on ParkEase: cancellation refunds, late fees, commission and payouts.">
+  <meta name="theme-color" content="#f5f8fb">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pages/info.css">
+
+  <script type="module" src="js/pages/fees.js"></script>
+</head>
+<body class="app-page app-page--info">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="info" aria-busy="true" data-fees>
+    <p class="info__eyebrow">Fees and penalties</p>
+    <h1 class="info__title">Fees and penalties</h1>
+    <p class="info__lead">What drivers and hosts pay. These are the current settings; a booking keeps the terms in force when it was made, and shows them before you pay.</p>
+
+    <section class="info__section info__note" aria-labelledby="demo-title">
+      <h2 id="demo-title">A demo project</h2>
+      <p>Payments go through a test gateway: no money moves. See <a href="about.html">About us</a>.</p>
+    </section>
+
+    <div data-terms hidden>
+      <section class="info__section" aria-labelledby="drivers-title">
+        <h2 id="drivers-title">For drivers</h2>
+        <dl class="fee-list">
+          <div class="fee-list__row">
+            <dt class="fee-list__term">Booking</dt>
+            <dd class="fee-list__value">The space's own price for the time you book, by the hour, day or month, shown before you pay. ParkEase adds no booking fee.</dd>
+          </div>
+          <div class="fee-list__row">
+            <dt class="fee-list__term">Paying</dt>
+            <dd class="fee-list__value">The space is held for you for <strong data-fee="hold"></strong> while you pay. An unpaid hold ends on its own.</dd>
+          </div>
+          <div class="fee-list__row">
+            <dt class="fee-list__term">Cancelling</dt>
+            <dd class="fee-list__value">A full refund if you cancel at least <strong data-fee="fullRefund"></strong> before the start; <strong data-fee="partialRefund"></strong> of the price after that, until the start. No refund once the booking has started, or if you do not come.</dd>
+          </div>
+          <div class="fee-list__row">
+            <dt class="fee-list__term">Staying longer</dt>
+            <dd class="fee-list__value"><strong data-fee="grace"></strong> of grace after your end time. After that, <strong data-fee="blockFee"></strong> for every <strong data-fee="block"></strong> or part of it, charged to the payment method you booked with. The gate opens either way.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="info__section" aria-labelledby="hosts-title">
+        <h2 id="hosts-title">For hosts</h2>
+        <dl class="fee-list">
+          <div class="fee-list__row">
+            <dt class="fee-list__term">Commission</dt>
+            <dd class="fee-list__value">ParkEase keeps <strong data-fee="commission"></strong> of each booking, and you earn <strong data-fee="hostEarns"></strong>. A host or a listing may have its own agreed rate; <strong>Earnings</strong> shows the commission on each booking.</dd>
+          </div>
+          <div class="fee-list__row">
+            <dt class="fee-list__term">Late fees</dt>
+            <dd class="fee-list__value">You get <strong data-fee="lateFeeShare"></strong> of each late fee collected at your space.</dd>
+          </div>
+          <div class="fee-list__row">
+            <dt class="fee-list__term">Payouts</dt>
+            <dd class="fee-list__value">Every Monday from 10:00 India time, to your bank account, once you have at least <strong data-fee="minPayout"></strong> available. Earnings become available when a stay ends; those from a booking with an open problem report wait until it is settled.</dd>
+          </div>
+        </dl>
+      </section>
+    </div>
+
+    <div class="fees__problem" data-problem hidden></div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>About us | ParkEase</title>
+  <meta name="description" content="What ParkEase is: guaranteed parking you book ahead, in spaces that people and businesses share.">
+  <meta name="theme-color" content="#f5f8fb">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pages/info.css">
+
+  <script type="module" src="js/pages/info.js"></script>
+</head>
+<body class="app-page app-page--info">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="info">
+    <p class="info__eyebrow">About us</p>
+    <h1 class="info__title">Parking you can count on, in spaces that would otherwise sit empty</h1>
+    <p class="info__lead">ParkEase lets drivers book a parking space ahead of time, near where they are going, and lets homes, offices, housing societies and shops earn from the spaces they do not use.</p>
+
+    <section class="info__section" aria-labelledby="drivers-title">
+      <h2 id="drivers-title">For drivers</h2>
+      <ul>
+        <li>Search by area, landmark or pincode, or from where you are, and compare price, distance and features on a map.</li>
+        <li>Book by the hour, the day or the month. Once you have paid, the space is yours for that time.</li>
+        <li>Show the entry pass on your phone at the gate. The guard scans it when you arrive and when you leave.</li>
+      </ul>
+    </section>
+
+    <section class="info__section" aria-labelledby="hosts-title">
+      <h2 id="hosts-title">For hosts</h2>
+      <ul>
+        <li>List a space after a short check of your identity and bank details, then set your prices and when it is open.</li>
+        <li>Your guard scans passes with any phone: no hardware to buy.</li>
+        <li>Earnings are paid to your bank account every week. <a href="fees.html">Fees and penalties</a> lists what ParkEase keeps.</li>
+      </ul>
+    </section>
+
+    <section class="info__section info__note" aria-labelledby="demo-title">
+      <h2 id="demo-title">A demo project</h2>
+      <p>ParkEase is a software project built to show how such a service can work. It is not a company and does not operate in any city yet. The spaces, hosts, drivers and reviews you see are made up, and payments go through a test gateway: no money moves.</p>
+      <p>It is built with FastAPI, PostgreSQL with PostGIS, Redis and plain JavaScript, with maps from OpenStreetMap, and released under the MIT licence.</p>
+    </section>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

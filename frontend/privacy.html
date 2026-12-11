@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy | ParkEase</title>
+  <meta name="description" content="ParkEase has no privacy policy yet: it is a demo project. What the demo stores, and where.">
+  <meta name="theme-color" content="#f5f8fb">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pages/info.css">
+
+  <script type="module" src="js/pages/info.js"></script>
+</head>
+<body class="app-page app-page--info">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="info">
+    <p class="info__eyebrow">Privacy policy</p>
+    <h1 class="info__title">Privacy policy</h1>
+    <p class="info__lead">There is no privacy policy yet: ParkEase is a demo project, not a live service. Please do not enter real personal details.</p>
+
+    <section class="info__section" aria-labelledby="stores-title">
+      <h2 id="stores-title">What the demo stores</h2>
+      <ul>
+        <li>Your account: name, email address and mobile number. Your password is kept only as a one-way hash.</li>
+        <li>Your bookings, payments (from the test gateway), reviews and problem reports.</li>
+        <li>For hosts: identity and bank details, stored encrypted and shown only masked, and the listings and photos you add.</li>
+        <li>Entry and exit scans at each gate, and a log of account and admin actions.</li>
+      </ul>
+    </section>
+
+    <section class="info__section info__note" aria-labelledby="demo-title">
+      <h2 id="demo-title">Where it goes</h2>
+      <p>Everything stays in the database of whoever runs the demo. Emails and text messages go to a local test mailbox. Maps come from OpenStreetMap, and place search asks OpenStreetMap's geocoder for the place you type.</p>
+    </section>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

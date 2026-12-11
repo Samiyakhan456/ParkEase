@@ -75,6 +75,7 @@ def build_registry(
 
 # Weekly jobs, in India time (DECISIONS D68, D70).
 WEEKLY_PAYOUTS = weekly(0, 10, BOOKING_TIMEZONE)  # Mondays from 10:00
+WEEKLY_PAYOUTS_JOB = "earnings.weekly_payouts"
 WEEKLY_DIGEST = weekly(0, 9, BOOKING_TIMEZONE)  # Mondays from 09:00
 
 
@@ -153,7 +154,7 @@ def build_jobs(
             period=WEEKLY_DIGEST,
         ),
         PeriodicJob(
-            "earnings.weekly_payouts",
+            WEEKLY_PAYOUTS_JOB,
             settings.schedule_interval_seconds,
             _payouts(payouts),
             period=WEEKLY_PAYOUTS,

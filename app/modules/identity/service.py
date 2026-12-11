@@ -31,6 +31,7 @@ from app.modules.identity.models import OtpCode, PasswordResetToken, RefreshToke
 from app.modules.identity.passwords import hash_password, needs_rehash, verify_password
 from app.modules.identity.schemas import (
     E164,
+    PASSWORD_MAX_LENGTH,
     PASSWORD_MIN_LENGTH,
     AdminUserPage,
     AdminUserResponse,
@@ -786,3 +787,35 @@ def create_admin(
     )
     session.commit()
     return user.id, created
+
+
+def set_password(session: Session, *, emails: Collection[str], password: str) -> int:
+    """Operator command (`make demo`): give these accounts a password typed at the terminal,
+    signing their devices out. Unknown emails are skipped. Returns how many were set."""
+    if not PASSWORD_MIN_LENGTH <= len(password) <= PASSWORD_MAX_LENGTH:
+        raise AppError(
+            "VALIDATION_ERROR",
+            f"The password needs {PASSWORD_MIN_LENGTH} to {PASSWORD_MAX_LENGTH} characters.",
+            400,
+        )
+    wanted = sorted({email.strip().lower() for email in emails})
+    users = session.execute(
+        select(User).where(User.email.in_(wanted)).order_by(User.email).with_for_update()
+    ).scalars()
+    count = 0
+    password_hash = hash_password(password)
+    for user in users:
+        user.password_hash = password_hash
+        _revoke_all_refresh_tokens(session, user.id)
+        audit.record(
+            session,
+            action="user.password_set",
+            entity_type="user",
+            entity_id=user.id,
+            actor_id=None,
+            actor_role=None,
+            meta=audit.SYSTEM,
+        )
+        count += 1
+    session.commit()
+    return count

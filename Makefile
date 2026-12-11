@@ -7,7 +7,7 @@ PY := $(VENV)/bin/python
 COMPOSE := docker compose
 
 .DEFAULT_GOAL := help
-.PHONY: help up down logs services venv migrate makemigrations create-admin create-scanner seed bench loadtest test lint format typecheck imports check worker
+.PHONY: help up down logs services venv migrate makemigrations create-admin create-scanner seed demo bench loadtest test lint format typecheck imports check worker
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-15s %s\n", $$1, $$2}'
@@ -41,8 +41,13 @@ create-admin: ## Create an admin (asks for the password): make create-admin emai
 create-scanner: ## Scanner device for a listing (prints its key once): make create-scanner listing=<id> [gate="Main gate"] [name="Guard phone"]
 	$(COMPOSE) exec api python -m app.modules.access.cli create-scanner --listing "$(listing)" $(if $(gate),--gate "$(gate)",) $(if $(name),--name "$(name)",)
 
-seed: ## Seed ~20 verified hosts and 10,000 listings around SEED_CENTER_LAT/LNG (idempotent)
-	$(COMPOSE) exec api python -m scripts.seed
+seed: ## Seed hosts, 10,000 listings, demo accounts and four weeks of activity (idempotent; prints the demo scanner key once)
+	$(COMPOSE) stop worker
+	$(COMPOSE) exec api python -m scripts.seed; status=$$?; $(COMPOSE) start worker; exit $$status
+
+demo: ## After `make seed`: set the demo password (asks for it) and park the demo car past its booking
+	$(COMPOSE) stop worker
+	$(COMPOSE) exec api python -m scripts.demo; status=$$?; $(COMPOSE) start worker; exit $$status
 
 bench: ## Search latency; first `SEARCH_REQUESTS_PER_MINUTE=100000 make up` and `make seed`
 	$(PY) scripts/bench_search.py --base-url http://127.0.0.1:$(or $(API_PORT),8000)
@@ -61,7 +66,7 @@ format: ## Format and auto-fix with ruff
 	$(VENV)/bin/ruff format .
 	$(VENV)/bin/ruff check --fix .
 
-typecheck: ## mypy (strict) on app/
+typecheck: ## mypy (strict) on app/ and the seed, demo and benchmark scripts
 	$(VENV)/bin/mypy
 
 imports: ## Module-boundary contracts (import-linter)
