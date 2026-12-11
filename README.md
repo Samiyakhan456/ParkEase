@@ -6,17 +6,16 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 8b of 9** (the Redis keys of spec 13: spot and entry locks, a fast refusal of
-revoked and used passes, a fast path for idempotent retries, and hot zones for admins; spec
-16.4 metrics for bookings, overstays, Redis, database queries, the outbox and worker jobs,
-with the worker serving its own metrics to Prometheus and one request id carried from the API
-through the worker; Redis-degradation tests; a 50-user load test; and, by the owner's choice,
-payouts for cancelled and no-show bookings) on top of reviews, disputes, earnings and payouts,
-risk rules and the admin API (Gate 8a), late fees and notifications (Gate 7), QR entry passes
+Status: **Gate 9a of 9** (the account pages: forgot and reset password, phone verification and
+the account page; cancelling from My bookings with the refund shown first; a header menu on
+narrower screens; and the eight host pages: dashboard, verification, listings, the listing
+editor, opening hours, bookings, gates and scanners, and access logs) on top of the Redis
+keys of spec 13, observability, Redis-degradation tests and the load test (Gate 8b), reviews,
+disputes, earnings and payouts, risk rules and the admin API (Gate 8a), late fees and notifications (Gate 7), QR entry passes
 and the gate scanner (Gate 6), payments through a mock provider (Gate 5), bookings and
 availability (Gate 4), map search and seed data (Gate 3), hosts and listings (Gate 2),
-accounts and roles (Gate 1), the scaffold and the landing page. The admin pages and frontend
-polish are Gate 9. See `CLAUDE.md` for the gate checklist and
+accounts and roles (Gate 1), the scaffold and the landing page. The admin console is Gate 9b;
+the demo data, footer pages, diagrams and the Lighthouse and accessibility pass are Gate 9c. See `CLAUDE.md` for the gate checklist and
 `ParkEase_Technical_Specification.md` for the full specification.
 
 ## Stack
@@ -258,7 +257,19 @@ cancellation rate, suspicious listings and refresh-token reuse. Each raises one 
 rule and person, with a score; nothing is suspended automatically. Admins review the queue and
 can suspend from it (D71).
 
-**Administration** (spec 8.15). Admins have an API (no pages until Gate 9) to look up users,
+**Pages** (spec 15.4). Drivers: the landing page, search, a listing with its booking panel,
+checkout with the entry pass, My bookings (pass, cancel with the refund shown first, rating,
+problem reports, late fees), notifications, and the account pages (log in, sign up, forgot
+and reset password, verify phone, account). Hosts, under `/host/`: a dashboard (what is ready
+for payout, active bookings, occupancy now, live listings, latest bookings), verification
+(documents, identity and bank details, where the check stands), listings and the listing
+editor (map pin, address search, photos, switching on and off), opening hours and blocked
+dates, bookings (with letting a driver in or out by hand), earnings, gates and scanners (a
+scanner's key is shown once), and access logs with filters. The guard's scanner is at
+`/scanner/`. Every page is plain HTML with one ES module, no framework and no build step
+(`docs/DECISIONS.md` F1-F8).
+
+**Administration** (spec 8.15). Admins have an API (no pages until Gate 9b) to look up users,
 bookings with their history and payments with their ledger entries, change the platform
 settings (checked, audited per key, applied at once), read the audit log, and get the success
 metrics of spec 20.3 for any period of up to a year (D72, D73).
@@ -302,9 +313,10 @@ app/worker.py    worker process: outbox dispatcher and periodic jobs (reservatio
                  unfinished payouts, the weekly digest, old risk signals) and its own
                  /metrics
 alembic/         migrations
-frontend/        static site: landing, search, listing, log in, register, checkout, My
-                 bookings and Notifications pages, the host's earnings page (host/), and
-                 the guard's scanner/; vendor/ holds Leaflet and jsQR
+frontend/        static site: landing, search, listing, account pages, checkout, My
+                 bookings and Notifications pages, the eight host pages (host/), and the
+                 guard's scanner/; js/ui.js and js/host.js are the shared pieces; vendor/
+                 holds Leaflet and jsQR
 tests/           unit/, integration/, architecture/
 docs/            DECISIONS.md, TRACEABILITY.md
 docker/          PostGIS image, Prometheus config
@@ -407,14 +419,14 @@ three were fixed (D78) and the run above, made after the fix, had no failed even
   need that path (D49).
 - Late fees are charged to the driver's saved payment method through the mock provider only
   (see the regulatory note above). Waiving or re-charging a fee is an admin API call; the admin
-  pages come in Gate 9. Bookings cannot be cancelled from "My bookings" yet (the API can).
+  pages come in Gate 9b.
 - Push notifications are a stub that only logs, and no notification uses push yet (D62).
-  Host notifications other than payouts have no host page to link to yet.
+  Host notifications other than payouts (new booking, cancellation, verification result,
+  listing review) do not link to the host pages yet; opening one only marks it read.
 - Email and SMS are sent at least once: if the worker dies between sending and recording,
   the message is sent again when its lease runs out (D61).
-- There is no host page for gates and scanner devices yet: use the API or
-  `make create-scanner` (D58). The barrier controller is an interface with a no-op
-  implementation; the guard opens the barrier by hand.
+- The barrier controller is an interface with a no-op implementation; the guard opens the
+  barrier by hand (D58).
 - The scanner's camera needs a secure address (https, or localhost on the same machine); on
   plain http from another device, type or paste the pass instead. The camera was checked with
   a test video stream in the in-app browser (Chromium), not with a real phone camera.
@@ -431,22 +443,26 @@ three were fixed (D78) and the run above, made after the fix, had no failed even
   a laptop, with the load generator on the same machine; it measures the code, not a
   production deployment (D79).
 - Reviews can be reported through the API only; the button comes with the admin pages (Gate
-  9). Admins use the API for disputes, payouts, risk flags and configuration until then.
+  9b). Admins use the API for disputes, payouts, risk flags and configuration until then.
 - The access token is kept in the browser's localStorage so tabs share it; the refresh token
   is an HttpOnly cookie (F4).
 - In this Colima setup the API's auto-reload did not pick up changed code during Gate 4;
   `docker compose restart api` (and `worker`) does.
-- There are no password-reset, phone-verification or admin pages and no host pages except
-  earnings yet (the API works; try it at `/docs`). Pages the header and footer link to (host
-  dashboard, footer pages) answer with a JSON 404.
+- There are no admin pages yet (Gate 9b; the API works, try it at `/docs`). The footer's
+  pages (about, FAQs, contact, terms, privacy, fees) come in Gate 9c and answer with a JSON
+  404 until then.
+- The verification history on the host's page is built from the dates the profile keeps, so
+  only the latest outcome shows (D83). "Occupancy now" is a snapshot of checked-in bookings
+  over the spaces of live listings (D82).
+- A browser that cached the site's files before Gate 9a may keep using them until they expire
+  or its cache is cleared (D81).
 - Place search and map tiles use OpenStreetMap's public services (Nominatim, tile servers),
   whose usage policies suit development and light use only; production needs a paid or
   self-hosted provider and a contact address in `GEOCODER_USER_AGENT`.
 - The seed data is synthetic. About 0.3% of seeded listings sit on small ponds or pools inside
   neighbourhoods (none in the sea, creeks, rivers or lakes; D31).
-- Lighthouse has not been run yet (spec 15.7; Gate 9). The search and listing pages were
-  checked by hand in the in-app browser (Chromium) at 1280 px and 360 px, not in Safari or
-  Firefox.
+- Lighthouse has not been run yet (spec 15.7; Gate 9c). The pages were checked by hand in
+  the in-app browser (Chromium) at 1280 px and 360 px, not in Safari or Firefox.
 - Files are stored on local disk (a Docker volume); there is no object storage or virus scan.
 - Reinstating a suspended host or account does not switch their listings back on; the host
   does that.

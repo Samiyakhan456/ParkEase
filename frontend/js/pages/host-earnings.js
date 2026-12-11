@@ -2,13 +2,13 @@
 // (ready for payout, waiting for stays to end, on hold while a reported problem is looked
 // into, paid out), the chosen period's figures and the same per booking, and the payouts made
 // to the host's bank account. Payouts go out every Monday once enough is ready (DECISIONS D68).
-import { initLayout } from '../layout.js';
 import { ApiError, apiAuthed } from '../api.js';
 import { loginUrl, signedInUser } from '../auth.js';
 import { formatPaise, plural } from '../format.js';
 import { formatDate, formatPeriod } from '../time.js';
+import { initHostPage } from '../host.js';
 
-initLayout({ current: 'host' });
+initHostPage('earnings');
 
 const BOOKINGS_PAGE = 20;
 const PAYOUTS_PAGE = 10;

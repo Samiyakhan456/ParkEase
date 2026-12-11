@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verify your phone | ParkEase</title>
+  <meta name="description" content="Confirm your mobile number with a code.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+
+  <script type="module" src="/js/pages/verify-phone.js"></script>
+</head>
+<body class="app-page app-page--account">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="account" aria-busy="true" data-main>
+    <section class="account-card" aria-labelledby="verify-title">
+      <h1 class="account-card__title" id="verify-title">Verify your phone</h1>
+      <p class="account-card__lead" data-lead>We text a 6-digit code to your mobile number.</p>
+
+      <div class="account-card__done" data-state hidden></div>
+
+      <form class="account-form" data-send-form novalidate hidden>
+        <p class="account-form__problem" role="alert" data-send-problem></p>
+        <button class="button account-form__submit" type="submit" data-send>Text me a code</button>
+      </form>
+
+      <form class="account-form" data-code-form novalidate hidden>
+        <div class="field">
+          <label class="field__label" for="verify-code">The 6-digit code</label>
+          <input class="input code-input" id="verify-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-describedby="verify-code-hint verify-code-message" data-code>
+          <p class="field__hint" id="verify-code-hint" data-code-hint></p>
+          <p class="field__message field__message--error" id="verify-code-message" data-message-for="code"></p>
+        </div>
+        <p class="account-form__problem" role="alert" data-problem></p>
+        <button class="button account-form__submit" type="submit" data-verify>Verify</button>
+        <p class="account-form__aside"><button class="text-button" type="button" data-resend>Text me a new code</button></p>
+      </form>
+
+      <p class="account-card__switch"><a class="text-link" href="/account.html">Back to your account</a></p>
+    </section>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

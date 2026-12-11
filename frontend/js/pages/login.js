@@ -3,7 +3,9 @@
 import { initLayout } from '../layout.js';
 import { apiPost } from '../api.js';
 import { saveSession } from '../auth.js';
-import { carryNext, formMessages, nextPage, setBusy } from '../account-form.js';
+import {
+  SIGNED_OUT_REASONS, carryNext, formMessages, identifierValue, nextPage, setBusy,
+} from '../account-form.js';
 
 initLayout({ current: 'account' });
 
@@ -14,7 +16,10 @@ const submit = form.querySelector('[data-submit]');
 const messages = formMessages(form);
 carryNext(document.querySelector('[data-switch]'));
 
-if (new URLSearchParams(window.location.search).has('next')) {
+const query = new URLSearchParams(window.location.search);
+if (SIGNED_OUT_REASONS[query.get('reason')]) {
+  document.querySelector('[data-lead]').textContent = SIGNED_OUT_REASONS[query.get('reason')];
+} else if (query.has('next')) {
   document.querySelector('[data-lead]').textContent = 'Log in to finish your booking. We will bring you back to it.';
 }
 
@@ -33,7 +38,7 @@ form.addEventListener('submit', async (event) => {
   setBusy(submit, true, 'Logging in…');
   try {
     const result = await apiPost('/auth/login', {
-      identifier: identifier.value.trim(),
+      identifier: identifierValue(identifier.value),
       password: password.value,
     });
     saveSession(result);

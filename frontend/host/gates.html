@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gates and scanners | ParkEase</title>
+  <meta name="description" content="The gates of your ParkEase listings and the phones that scan entry passes there.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+  <link rel="stylesheet" href="/css/pages/host.css">
+
+  <script type="module" src="/js/pages/host-gates.js"></script>
+</head>
+<body class="app-page app-page--host">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+  <div data-host-nav></div>
+
+  <main id="main" class="host-page" aria-busy="true" data-main>
+    <header class="host-page__intro">
+      <div>
+        <h1 class="host-page__title">Gates and scanners</h1>
+        <p class="host-page__lead">A gate is where drivers come in. A scanner is the guard's phone there: it opens <a class="text-link" href="/scanner/">the ParkEase scanner page</a> and signs in with its own key.</p>
+      </div>
+    </header>
+
+    <div class="skeleton host-page__skeleton" data-loading aria-hidden="true"></div>
+    <div class="host-page__body" data-problem-slot></div>
+
+    <div class="host-page__body" data-content hidden>
+      <section class="host-section" aria-labelledby="add-gate-title">
+        <h2 class="host-section__title" id="add-gate-title">Add a gate</h2>
+        <form class="account-form gate-form" data-gate-form novalidate>
+          <div class="field">
+            <label class="field__label" for="g-listing">Listing</label>
+            <select class="input select" id="g-listing" name="listing_id" aria-describedby="g-listing-message" data-gate-listing></select>
+            <p class="field__message field__message--error" id="g-listing-message" data-message-for="listing_id"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="g-name">Gate name</label>
+            <input class="input" id="g-name" name="name" type="text" maxlength="80" required aria-describedby="g-name-hint g-name-message" data-gate-name>
+            <p class="field__hint" id="g-name-hint">For example "Main gate" or "Basement ramp".</p>
+            <p class="field__message field__message--error" id="g-name-message" data-message-for="name"></p>
+          </div>
+          <p class="account-form__problem" role="alert" data-problem></p>
+          <div><button class="button" type="submit" data-submit>Add gate</button></div>
+        </form>
+      </section>
+
+      <div class="gate-list" data-gates></div>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

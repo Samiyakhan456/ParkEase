@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Host verification | ParkEase</title>
+  <meta name="description" content="Verify your identity, bank account and ownership to host on ParkEase.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+  <link rel="stylesheet" href="/css/pages/host.css">
+
+  <script type="module" src="/js/pages/host-verification.js"></script>
+</head>
+<body class="app-page app-page--host">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+  <div data-host-nav></div>
+
+  <main id="main" class="host-page host-page--narrow" aria-busy="true" data-main>
+    <header class="host-page__intro">
+      <div>
+        <h1 class="host-page__title">Verification</h1>
+        <p class="host-page__lead">We check every host before their spaces go live. It usually takes a working day.</p>
+      </div>
+    </header>
+
+    <div class="skeleton host-page__skeleton" data-loading aria-hidden="true"></div>
+    <div class="host-page__body" data-problem-slot></div>
+
+    <div class="host-page__body" data-content hidden>
+      <section class="host-section" aria-labelledby="status-title">
+        <div class="host-section__head">
+          <h2 class="host-section__title" id="status-title">Where it stands</h2>
+          <span data-status-chip></span>
+        </div>
+        <p class="host-section__text" data-status-text></p>
+        <ol class="steps" role="list" data-steps></ol>
+      </section>
+
+      <section class="host-section" aria-labelledby="documents-title">
+        <h2 class="host-section__title" id="documents-title">Documents</h2>
+        <p class="host-section__text">An identity document is needed: Aadhaar, PAN card, passport or driving licence. Add proof that you own or may rent out the space if you have it. JPEG, PNG or PDF, at most 8 MB each. Only our verification team can open them.</p>
+        <ul class="doc-list" role="list" data-documents></ul>
+        <form class="account-form" data-document-form novalidate>
+          <div class="field">
+            <label class="field__label" for="doc-type">What it is</label>
+            <select class="input select" id="doc-type" name="doc_type" data-doc-type>
+              <option value="IDENTITY">Identity document</option>
+              <option value="OWNERSHIP">Proof of ownership or permission</option>
+              <option value="OTHER">Something else</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field__label" for="doc-file">File</label>
+            <input class="file-input" id="doc-file" name="file" type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" aria-describedby="doc-file-message" data-doc-file>
+            <p class="field__message field__message--error" id="doc-file-message" data-message-for="file"></p>
+          </div>
+          <p class="account-form__problem" role="alert" data-problem></p>
+          <div><button class="button button--secondary" type="submit" data-submit>Upload document</button></div>
+        </form>
+      </section>
+
+      <section class="host-section" aria-labelledby="details-title">
+        <h2 class="host-section__title" id="details-title">Identity, bank and ownership</h2>
+        <p class="host-section__text" data-details-text>Your payouts go to this bank account. We store the numbers encrypted and only ever show their last four digits.</p>
+        <form class="account-form" data-details-form novalidate>
+          <div class="field">
+            <label class="field__label" for="v-identity">Identity number <span class="field__optional">(PAN or Aadhaar)</span></label>
+            <input class="input" id="v-identity" name="identity_number" type="text" autocomplete="off" spellcheck="false" maxlength="24" required aria-describedby="v-identity-hint v-identity-message" data-identity>
+            <p class="field__hint" id="v-identity-hint" data-identity-hint>6 to 20 letters and digits.</p>
+            <p class="field__message field__message--error" id="v-identity-message" data-message-for="identity_number"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="v-holder">Account holder name</label>
+            <input class="input" id="v-holder" name="account_holder_name" type="text" autocomplete="name" maxlength="100" required aria-describedby="v-holder-message" data-holder>
+            <p class="field__message field__message--error" id="v-holder-message" data-message-for="account_holder_name"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="v-account">Bank account number</label>
+            <input class="input" id="v-account" name="account_number" type="text" inputmode="numeric" autocomplete="off" maxlength="22" required aria-describedby="v-account-hint v-account-message" data-account>
+            <p class="field__hint" id="v-account-hint" data-account-hint>9 to 18 digits.</p>
+            <p class="field__message field__message--error" id="v-account-message" data-message-for="account_number"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="v-ifsc">IFSC</label>
+            <input class="input" id="v-ifsc" name="ifsc" type="text" autocomplete="off" spellcheck="false" maxlength="11" required aria-describedby="v-ifsc-hint v-ifsc-message" data-ifsc>
+            <p class="field__hint" id="v-ifsc-hint">11 characters, printed on your cheque book, for example HDFC0001234.</p>
+            <p class="field__message field__message--error" id="v-ifsc-message" data-message-for="ifsc"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="v-declaration">About the spaces you will list</label>
+            <textarea class="input textarea" id="v-declaration" name="ownership_declaration_text" maxlength="2000" required aria-describedby="v-declaration-hint v-declaration-message" data-declaration-text></textarea>
+            <p class="field__hint" id="v-declaration-hint">Say whose they are and why you may rent them out, for example "I own flat 4B and its covered parking spot".</p>
+            <p class="field__message field__message--error" id="v-declaration-message" data-message-for="ownership_declaration_text"></p>
+          </div>
+          <div class="field">
+            <label class="check-row">
+              <input type="checkbox" name="ownership_declaration" aria-describedby="v-own-message" data-declaration>
+              <span>I own these spaces or am allowed to rent them out, and the details above are true.</span>
+            </label>
+            <p class="field__message field__message--error" id="v-own-message" data-message-for="ownership_declaration"></p>
+          </div>
+          <p class="account-form__problem" role="alert" data-problem></p>
+          <div><button class="button" type="submit" data-submit>Send for review</button></div>
+        </form>
+      </section>
+
+      <section class="host-section" aria-labelledby="timeline-title">
+        <h2 class="host-section__title" id="timeline-title">History</h2>
+        <ol class="timeline" role="list" data-timeline></ol>
+      </section>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

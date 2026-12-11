@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Access logs | ParkEase</title>
+  <meta name="description" content="Every entry pass scan and manual entry or exit at your ParkEase listings.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+  <link rel="stylesheet" href="/css/pages/host.css">
+
+  <script type="module" src="/js/pages/host-access-logs.js"></script>
+</head>
+<body class="app-page app-page--host">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+  <div data-host-nav></div>
+
+  <main id="main" class="host-page" aria-busy="true" data-main>
+    <header class="host-page__intro">
+      <div>
+        <h1 class="host-page__title">Access logs</h1>
+        <p class="host-page__lead">Every pass scanned at your gates and every driver let in or out by hand, newest first.</p>
+      </div>
+    </header>
+
+    <form class="filters" data-filters hidden>
+      <div class="field">
+        <label class="field__label" for="f-listing">Listing</label>
+        <select class="input select" id="f-listing" name="listing_id" data-filter="listing_id">
+          <option value="">All listings</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="f-gate">Gate</label>
+        <select class="input select" id="f-gate" name="gate_id" data-filter="gate_id">
+          <option value="">All gates</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="f-action">What happened</label>
+        <select class="input select" id="f-action" name="action" data-filter="action">
+          <option value="">Everything</option>
+          <option value="ENTRY">Entry scans</option>
+          <option value="EXIT">Exit scans</option>
+          <option value="OVERRIDE_ENTRY">Let in by hand</option>
+          <option value="OVERRIDE_EXIT">Let out by hand</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="f-success">Result</label>
+        <select class="input select" id="f-success" name="success" data-filter="success">
+          <option value="">Allowed and refused</option>
+          <option value="true">Allowed</option>
+          <option value="false">Refused</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="f-from">From</label>
+        <input class="input" id="f-from" name="from" type="date" data-filter="from">
+      </div>
+      <div class="field">
+        <label class="field__label" for="f-to">Until</label>
+        <input class="input" id="f-to" name="to" type="date" data-filter="to">
+      </div>
+    </form>
+
+    <div class="skeleton host-page__skeleton" data-loading aria-hidden="true"></div>
+    <p class="host-page__count" role="status" data-count></p>
+    <div class="host-page__body" data-body></div>
+    <div class="host-page__more" data-more hidden>
+      <button class="button button--secondary" type="button" data-more-button>Show older entries</button>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

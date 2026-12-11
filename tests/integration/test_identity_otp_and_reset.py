@@ -175,7 +175,7 @@ def test_password_reset_by_email_end_to_end(
     assert response.status_code == 202
     [message] = messenger.messages
     assert (message.channel, message.to) == ("EMAIL", "asha@example.com")
-    assert "http://parkease.test/reset-password.html?token=" in message.body
+    assert "http://parkease.test/reset.html?token=" in message.body
     token = _reset_token(messenger)
     with session_factory() as session:
         assert token not in session.execute(select(PasswordResetToken.token_hash)).scalar_one()

@@ -2,13 +2,17 @@
 // parked booking opens its QR entry pass in a dialog (QR-F1). A booking left late shows its
 // late fee and whether it was charged, is still due, or was waived (PEN-F7). A completed stay
 // can be rated once (REV-F1), and a paid booking can be reported as a problem up to 7 days
-// after it ends (spec 8.15 disputes); the card then shows where the report stands.
+// after it ends (spec 8.15 disputes); the card then shows where the report stands. A booking
+// not yet started can be cancelled (BOOK-F6): the dialog first shows what cancelling now
+// refunds under the booking's own terms, read afresh from the server.
 import { initLayout } from '../layout.js';
 import { ApiError, apiAuthed } from '../api.js';
 import { loginUrl, signedInUser } from '../auth.js';
 import { VEHICLE_LABELS, formatPaise } from '../format.js';
 import { PASS_STATUSES, bookingReference, showPass } from '../pass.js';
 import { formatDate, formatDateTime, formatPeriod } from '../time.js';
+import { cancellationText } from '../terms.js';
+import { confirmAction, toast } from '../ui.js';
 
 initLayout({ current: 'bookings' });
 
@@ -201,6 +205,12 @@ function card(booking) {
     actions.append(rate);
   }
   actions.append(action(booking));
+  if (booking.refund_if_cancelled_paise !== null && booking.refund_if_cancelled_paise !== undefined) {
+    const cancel = element('button', 'text-button text-button--danger', 'Cancel booking');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => openCancel(booking, item, cancel));
+    actions.append(cancel);
+  }
   if (reportable(booking)) {
     const report = element('button', 'text-button', 'Report a problem');
     report.type = 'button';
@@ -209,6 +219,61 @@ function card(booking) {
   }
   item.append(actions);
   return item;
+}
+
+// ---------- cancelling (BOOK-F6, BOOK-R7) ----------
+
+function refundText(booking) {
+  const refund = booking.refund_if_cancelled_paise;
+  const paid = booking.price.amount_paise;
+  if (booking.status === 'PENDING') {
+    return 'You have not paid for this booking, so there is nothing to refund. The space is released at once.';
+  }
+  if (refund >= paid) return `You get a full refund of ${formatPaise(refund)} to your payment method.`;
+  if (refund > 0) return `You get ${formatPaise(refund)} back of the ${formatPaise(paid)} you paid.`;
+  return `You get no refund of the ${formatPaise(paid)} you paid.`;
+}
+
+// The card is drawn again from the cancelled booking and takes the focus.
+function redraw(item, booking) {
+  const fresh = card(booking);
+  item.replaceWith(fresh);
+  fresh.tabIndex = -1;
+  fresh.focus();
+}
+
+async function openCancel(booking, item, button) {
+  let current;
+  button.disabled = true;
+  try {
+    current = await apiAuthed('GET', `/bookings/${booking.id}`);
+  } catch (error) {
+    toast(error.message, { tone: 'error' });
+    button.disabled = false;
+    return;
+  }
+  button.disabled = false;
+  if (current.refund_if_cancelled_paise === null) {
+    toast('This booking can no longer be cancelled.', { tone: 'error' });
+    redraw(item, current);
+    return;
+  }
+  const refund = element('p', 'form-dialog__text form-dialog__emphasis', refundText(current));
+  const terms = element('p', 'form-dialog__text muted', cancellationText(current.cancellation));
+  const cancelled = await confirmAction({
+    title: 'Cancel this booking?',
+    text: place(current),
+    content: current.status === 'PENDING' ? [refund] : [refund, terms],
+    confirmLabel: 'Cancel booking',
+    cancelLabel: 'Keep booking',
+    destructive: true,
+    onConfirm: () => apiAuthed('POST', `/bookings/${booking.id}/cancel`, { body: {} }),
+  });
+  if (!cancelled) return;
+  redraw(item, cancelled);
+  toast(cancelled.refund_paise > 0
+    ? `Booking cancelled. ${formatPaise(cancelled.refund_paise)} is on its way to your payment method.`
+    : 'Booking cancelled');
 }
 
 // ---------- rating a stay (REV-F1) and reporting a problem (disputes) ----------

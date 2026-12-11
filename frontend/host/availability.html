@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Opening hours | ParkEase</title>
+  <meta name="description" content="Set when a ParkEase listing is open, and block dates when it is not.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+  <link rel="stylesheet" href="/css/pages/host.css">
+
+  <script type="module" src="/js/pages/host-availability.js"></script>
+</head>
+<body class="app-page app-page--host">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+  <div data-host-nav></div>
+
+  <main id="main" class="host-page host-page--narrow" aria-busy="true" data-main>
+    <p class="host-page__back" data-back hidden><a class="text-link" data-back-link href="/host/listings.html">Back to the listing</a></p>
+    <header class="host-page__intro">
+      <div>
+        <h1 class="host-page__title">Opening hours</h1>
+        <p class="host-page__lead" data-lead>When drivers can book a space, in India time.</p>
+      </div>
+    </header>
+
+    <div class="skeleton host-page__skeleton" data-loading aria-hidden="true"></div>
+    <div class="host-page__body" data-problem-slot></div>
+
+    <div class="host-page__body" data-content hidden>
+      <section class="host-section" aria-labelledby="hours-title">
+        <h2 class="host-section__title" id="hours-title">Every week</h2>
+        <form class="hours-form" data-hours-form novalidate>
+          <fieldset class="field">
+            <legend class="visually-hidden">When it is open</legend>
+            <div class="chips">
+              <label class="chip"><input type="radio" name="mode" value="always" data-mode><span>Open around the clock</span></label>
+              <label class="chip"><input type="radio" name="mode" value="hours" data-mode><span>Set opening hours</span></label>
+            </div>
+          </fieldset>
+          <div class="week" data-week hidden>
+            <p class="host-section__text">Add one or more periods for each day it is open. Midnight is 00:00 (some devices show 12:00 AM). For overnight hours, end the day at midnight and start the next day at midnight.</p>
+            <ul class="week__days" role="list" data-days></ul>
+            <button class="text-button" type="button" data-copy>Use Monday's hours every day</button>
+          </div>
+          <div class="hours-form__problem" role="alert" data-hours-problem></div>
+          <div><button class="button" type="submit" data-submit>Save opening hours</button></div>
+        </form>
+      </section>
+
+      <section class="host-section" aria-labelledby="blocks-title">
+        <h2 class="host-section__title" id="blocks-title" tabindex="-1">Blocked dates</h2>
+        <p class="host-section__text">Close the listing for a while, for repairs or a family function. Drivers cannot book it then.</p>
+        <ul class="block-list" role="list" data-blocks></ul>
+        <form class="account-form" data-block-form novalidate>
+          <div class="listing-form__coords">
+            <div class="field">
+              <label class="field__label" for="b-start">From</label>
+              <input class="input" id="b-start" name="start" type="datetime-local" required aria-describedby="b-start-message" data-block-start>
+              <p class="field__message field__message--error" id="b-start-message" data-message-for="start"></p>
+            </div>
+            <div class="field">
+              <label class="field__label" for="b-end">Until</label>
+              <input class="input" id="b-end" name="end" type="datetime-local" required aria-describedby="b-end-message" data-block-end>
+              <p class="field__message field__message--error" id="b-end-message" data-message-for="end"></p>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field__label" for="b-reason">Note for yourself <span class="field__optional">(optional)</span></label>
+            <input class="input" id="b-reason" name="reason" type="text" maxlength="200" aria-describedby="b-reason-message" data-block-reason>
+            <p class="field__message field__message--error" id="b-reason-message" data-message-for="reason"></p>
+          </div>
+          <div class="account-form__problem" role="alert" data-problem></div>
+          <div><button class="button button--secondary" type="submit" data-submit>Block these dates</button></div>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

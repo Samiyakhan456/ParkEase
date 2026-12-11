@@ -1,4 +1,5 @@
-/* login.html and register.html: one card in the middle of the page. */
+/* login.html, register.html, forgot.html, reset.html and verify-phone.html: one card in the
+   middle of the page. account.html: a column of cards. */
 
 .account {
   display: grid;
@@ -63,6 +64,117 @@
   }
 
   .account-card {
+    padding: var(--space-5) var(--space-4);
+  }
+}
+
+.account-form__aside {
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.account-card__done {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+  line-height: 1.5;
+}
+
+.code-input {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3em;
+}
+
+/* ---------- account.html ---------- */
+.account-page {
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: var(--space-7) var(--gutter) var(--space-8);
+}
+
+.account-page__title {
+  font-size: clamp(1.6rem, 3vw, 2.1rem);
+  font-weight: 600;
+}
+
+.account-page__lead {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.account-page__skeleton {
+  height: 320px;
+  border-radius: var(--radius-panel);
+}
+
+.account-page__sections {
+  display: grid;
+  gap: var(--space-5);
+  margin-top: var(--space-6);
+}
+
+.account-section {
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.account-section--danger {
+  border-color: rgb(180 35 24 / 0.3);
+  box-shadow: none;
+}
+
+.account-section__title {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.account-section__text {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
+.account-section .account-form {
+  max-width: 440px;
+}
+
+.account-section__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.verified-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.verified-note__state {
+  font-weight: 600;
+}
+
+.verified-note__state--yes {
+  color: #136c3a; /* 6.2:1 on white */
+}
+
+.verified-note__state--no {
+  color: #8a4b00; /* 6.1:1 on white */
+}
+
+@media (max-width: 599px) {
+  .account-page {
+    padding-top: var(--space-5);
+  }
+
+  .account-section {
     padding: var(--space-5) var(--space-4);
   }
 }

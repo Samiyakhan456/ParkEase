@@ -9,6 +9,12 @@ API answers are personal (bookings, passes, notifications) or change by the seco
 browser must not store them: `Cache-Control: no-store` unless a route sets its own. Without
 it, Back/Forward could show a page built from an old answer (found in Gate 7: a notification
 read a moment earlier came back unread).
+
+The site's own pages, scripts and styles get `Cache-Control: no-cache`: the browser keeps them
+but asks each time whether they changed (a 304 when not, by their ETag). Without it, after an
+update a browser could run a new page with an old script or stylesheet (found in Gate 9a: the
+new header menu showed on wide screens under a cached stylesheet; D81). Uploaded photos under
+/media have random, never-reused names, so they keep the browser's own caching.
 """
 
 from starlette.datastructures import MutableHeaders
@@ -62,6 +68,7 @@ class SecurityHeadersMiddleware:
 
         csp = DOCS_CSP if scope["path"] in _DOCS_PATHS else SITE_CSP
         api = scope["path"].startswith("/api/")
+        site = not api and not scope["path"].startswith("/media/")
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -71,6 +78,8 @@ class SecurityHeadersMiddleware:
                     headers[name] = value
                 if api and "cache-control" not in headers:
                     headers["Cache-Control"] = "no-store"
+                elif site and "cache-control" not in headers:
+                    headers["Cache-Control"] = "no-cache"
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

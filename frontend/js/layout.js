@@ -3,9 +3,11 @@
 // template string is safe. Links are root-relative so nested pages (host/, admin/) work.
 // Signed in, the header's "Log in" becomes "Log out" (built with DOM calls, not markup), and
 // "My bookings" appears: in the navigation on wide screens, as an icon button on phones. A
-// bell links to the notifications page and shows how many are unread (spec 8.13).
+// bell links to the notifications page and shows how many are unread (spec 8.13). Below
+// 1100 px the links (and Log in or Log out) move into a Menu panel (js/menu.js).
 import { apiAuthed } from './api.js';
 import { loginUrl, signOut, signedInUser } from './auth.js';
+import { initMenu } from './menu.js';
 
 const HEADER = `
 <header class="site-header site-header--app">
@@ -23,6 +25,7 @@ const HEADER = `
         <li data-signed-in hidden><a class="site-nav__link" href="/bookings.html" data-nav="bookings">My bookings</a></li>
         <li><a class="site-nav__link" href="/host/dashboard.html" data-nav="host">Host a space</a></li>
         <li><a class="site-nav__link" href="/#how-it-works">How it works</a></li>
+        <li data-signed-in hidden><a class="site-nav__link" href="/account.html" data-nav="account">Account</a></li>
       </ul>
     </nav>
     <div class="site-header__actions">
@@ -40,7 +43,24 @@ const HEADER = `
         </svg>
       </a>
       <a class="pill-button" href="/login.html" data-account>Log in</a>
+      <button class="icon-button site-header__menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-menu" data-menu-button>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
     </div>
+  </div>
+  <div class="site-menu" id="site-menu" data-menu hidden>
+    <nav aria-label="Menu">
+      <ul class="site-menu__list">
+        <li><a class="site-menu__link" href="/search.html" data-nav="search">Find parking</a></li>
+        <li data-signed-in hidden><a class="site-menu__link" href="/bookings.html" data-nav="bookings">My bookings</a></li>
+        <li><a class="site-menu__link" href="/host/dashboard.html" data-nav="host">Host a space</a></li>
+        <li><a class="site-menu__link" href="/#how-it-works">How it works</a></li>
+        <li data-signed-in hidden><a class="site-menu__link" href="/account.html" data-nav="account">Account</a></li>
+        <li><a class="site-menu__link" href="/login.html" data-account-menu>Log in</a></li>
+      </ul>
+    </nav>
   </div>
 </header>`;
 
@@ -66,24 +86,29 @@ function fragment(markup) {
   return template.content;
 }
 
-function accountControl(header, current) {
-  const link = header.querySelector('[data-account]');
-  if (!signedInUser()) {
-    // Come back to this page after logging in (not from the sign-in pages themselves).
-    if (current !== 'account') link.href = loginUrl();
-    return;
-  }
-  for (const item of header.querySelectorAll('[data-signed-in]')) item.hidden = false;
+function logOutButton(className) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'pill-button';
+  button.className = className;
   button.textContent = 'Log out';
   button.addEventListener('click', async () => {
     button.disabled = true;
     await signOut();
     window.location.reload();
   });
-  link.replaceWith(button);
+  return button;
+}
+
+function accountControl(header, current) {
+  const links = [header.querySelector('[data-account]'), header.querySelector('[data-account-menu]')];
+  if (!signedInUser()) {
+    // Come back to this page after logging in (not from the sign-in pages themselves).
+    if (current !== 'account') for (const link of links) link.href = loginUrl();
+    return;
+  }
+  for (const item of header.querySelectorAll('[data-signed-in]')) item.hidden = false;
+  links[0].replaceWith(logOutButton('pill-button site-header__logout'));
+  links[1].replaceWith(logOutButton('site-menu__link'));
 }
 
 // The bell's unread count. Pages that change it (notifications.html) call this directly.
@@ -114,6 +139,7 @@ export function initLayout({ current = '' } = {}) {
     }
     accountControl(header, current);
     headerSlot.replaceWith(header);
+    initMenu(document.querySelector('.site-header--app'));
     if (signedInUser() && current !== 'notifications') {
       refreshUnread();
       // Back and Forward may restore the page from memory: count again then.

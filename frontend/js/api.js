@@ -98,22 +98,24 @@ function signInNeeded() {
   return new ApiError({ code: 'UNAUTHENTICATED', message: 'Please log in to continue.', status: 401 });
 }
 
-// A signed-in call. `headers` may add an Idempotency-Key. Throws ApiError 401 when the
+// A signed-in call. `headers` may add an Idempotency-Key. A FormData `body` is sent as a
+// multipart upload (photos, documents); anything else as JSON. Throws ApiError 401 when the
 // visitor is not signed in (or their sign-in has ended), so pages can send them to log in.
 export async function apiAuthed(method, path, { body, params = {}, headers = {}, signal, searchSession = false } = {}) {
   let token = await accessToken();
   if (!token) throw signInNeeded();
   const session = searchSession ? searchSessionId() : null;
+  const upload = body instanceof FormData; // the browser sets the multipart boundary
   const attempt = (bearer) => send(buildUrl(path, params), {
     method,
     headers: {
       Accept: 'application/json',
-      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(body === undefined || upload ? {} : { 'Content-Type': 'application/json' }),
       ...(session ? { 'X-Search-Session': session } : {}),
       ...headers,
       Authorization: `Bearer ${bearer}`,
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || upload ? body : JSON.stringify(body),
     signal,
   });
   try {

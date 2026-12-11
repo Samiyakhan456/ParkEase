@@ -41,14 +41,29 @@
       </nav>
 
       <div class="site-header__actions">
-        <a class="icon-button" href="search.html" aria-label="Search for parking">
+        <a class="icon-button site-header__search" href="search.html" aria-label="Search for parking">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
             <path d="m15.5 15.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
           </svg>
         </a>
         <a class="pill-button" href="login.html">Log in</a>
+        <button class="icon-button site-header__menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-menu" data-menu-button data-menu-until="900">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
       </div>
+    </div>
+    <div class="site-menu" id="site-menu" data-menu hidden>
+      <nav aria-label="Menu">
+        <ul class="site-menu__list">
+          <li><a class="site-menu__link" href="search.html">Find parking</a></li>
+          <li><a class="site-menu__link" href="host/dashboard.html">Host a space</a></li>
+          <li><a class="site-menu__link" href="#how-it-works">How it works</a></li>
+          <li><a class="site-menu__link" href="login.html">Log in</a></li>
+        </ul>
+      </nav>
     </div>
   </header>
 

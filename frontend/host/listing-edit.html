@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edit listing | ParkEase</title>
+  <meta name="description" content="Add or change a ParkEase listing: location, prices, photos and status.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+  <link rel="stylesheet" href="/css/pages/host.css">
+
+  <script src="/vendor/leaflet/leaflet.js" defer></script>
+  <script type="module" src="/js/pages/host-listing-edit.js"></script>
+</head>
+<body class="app-page app-page--host">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+  <div data-host-nav></div>
+
+  <main id="main" class="host-page host-page--narrow" aria-busy="true" data-main>
+    <p class="host-page__back"><a class="text-link" href="/host/listings.html">All listings</a></p>
+    <header class="host-page__intro">
+      <div>
+        <h1 class="host-page__title" data-title>Add a listing</h1>
+        <p class="host-page__lead" data-lead>Fill in the details and save. Then add photos; our team approves new listings, usually within a working day.</p>
+      </div>
+    </header>
+
+    <div class="skeleton host-page__skeleton" data-loading aria-hidden="true"></div>
+    <div class="host-page__body" data-problem-slot></div>
+
+    <div class="host-page__body" data-content hidden>
+      <section class="host-section" aria-labelledby="state-title" data-state-section hidden>
+        <div class="host-section__head">
+          <h2 class="host-section__title" id="state-title">Status</h2>
+          <span data-state-chip></span>
+        </div>
+        <p class="host-section__text" data-state-note></p>
+        <div class="banner__actions" data-state-actions></div>
+      </section>
+
+      <form class="host-section listing-form" data-form novalidate>
+        <fieldset class="listing-form__group">
+          <legend class="host-section__title">About the space</legend>
+          <div class="field">
+            <label class="field__label" for="l-title">Title</label>
+            <input class="input" id="l-title" name="title" type="text" maxlength="120" required aria-describedby="l-title-hint l-title-message" data-title-input>
+            <p class="field__hint" id="l-title-hint">What drivers see first, for example "Covered spot near Andheri station".</p>
+            <p class="field__message field__message--error" id="l-title-message" data-message-for="title"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="l-description">Description <span class="field__optional">(optional)</span></label>
+            <textarea class="input textarea" id="l-description" name="description" maxlength="2000" aria-describedby="l-description-hint l-description-message" data-description></textarea>
+            <p class="field__hint" id="l-description-hint">How to find it, how to get in, the height limit: what a driver needs to know.</p>
+            <p class="field__message field__message--error" id="l-description-message" data-message-for="description"></p>
+          </div>
+        </fieldset>
+
+        <fieldset class="listing-form__group">
+          <legend class="host-section__title">Location</legend>
+          <p class="host-section__text">Search for the address, then drag the pin onto the entrance. You can also click the map, or type the coordinates.</p>
+          <div class="field">
+            <label class="field__label" for="l-place">Find the address</label>
+            <div class="listing-form__search">
+              <input class="input" id="l-place" type="search" maxlength="100" autocomplete="off" aria-describedby="l-place-message" data-place>
+              <button class="button button--secondary" type="button" data-place-button>Search</button>
+            </div>
+            <p class="field__message" id="l-place-message" role="status" data-place-message></p>
+            <ul class="place-results" role="list" data-place-results hidden></ul>
+          </div>
+          <div class="listing-form__map" data-map role="region" aria-label="Map: drag the pin onto your space"></div>
+          <div class="listing-form__coords">
+            <div class="field">
+              <label class="field__label" for="l-lat">Latitude</label>
+              <input class="input" id="l-lat" name="latitude" type="text" inputmode="decimal" autocomplete="off" maxlength="12" aria-describedby="l-lat-message" data-lat>
+              <p class="field__message field__message--error" id="l-lat-message" data-message-for="latitude"></p>
+            </div>
+            <div class="field">
+              <label class="field__label" for="l-lng">Longitude</label>
+              <input class="input" id="l-lng" name="longitude" type="text" inputmode="decimal" autocomplete="off" maxlength="12" aria-describedby="l-lng-message" data-lng>
+              <p class="field__message field__message--error" id="l-lng-message" data-message-for="longitude"></p>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field__label" for="l-address">Address drivers see</label>
+            <input class="input" id="l-address" name="formatted_address" type="text" maxlength="300" autocomplete="off" aria-describedby="l-address-hint l-address-message" data-address>
+            <p class="field__hint" id="l-address-hint">Filled in from the search; add the building or gate if it helps.</p>
+            <p class="field__message field__message--error" id="l-address-message" data-message-for="formatted_address"></p>
+          </div>
+        </fieldset>
+
+        <fieldset class="listing-form__group">
+          <legend class="host-section__title">The space</legend>
+          <fieldset class="field" aria-describedby="l-type-message">
+            <legend class="field__label">Type</legend>
+            <div class="chips">
+              <label class="chip"><input type="radio" name="parking_type" value="OPEN"><span>Open</span></label>
+              <label class="chip"><input type="radio" name="parking_type" value="COVERED"><span>Covered</span></label>
+              <label class="chip"><input type="radio" name="parking_type" value="UNDERGROUND"><span>Underground</span></label>
+            </div>
+            <p class="field__message field__message--error" id="l-type-message" data-message-for="parking_type"></p>
+          </fieldset>
+          <fieldset class="field" aria-describedby="l-vehicle-message">
+            <legend class="field__label">Vehicles it fits</legend>
+            <div class="chips">
+              <label class="chip"><input type="checkbox" name="vehicle" value="BIKE"><span>Bike</span></label>
+              <label class="chip"><input type="checkbox" name="vehicle" value="CAR"><span>Car</span></label>
+              <label class="chip"><input type="checkbox" name="vehicle" value="SUV"><span>SUV</span></label>
+              <label class="chip"><input type="checkbox" name="vehicle" value="VAN"><span>Van</span></label>
+            </div>
+            <p class="field__message field__message--error" id="l-vehicle-message" data-message-for="vehicle"></p>
+          </fieldset>
+          <fieldset class="field">
+            <legend class="field__label">Features <span class="field__optional">(optional)</span></legend>
+            <div class="chips">
+              <label class="chip"><input type="checkbox" name="feature" value="CCTV"><span>CCTV</span></label>
+              <label class="chip"><input type="checkbox" name="feature" value="LIGHTING"><span>Lighting</span></label>
+              <label class="chip"><input type="checkbox" name="feature" value="SECURITY"><span>Security</span></label>
+              <label class="chip"><input type="checkbox" name="feature" value="GUARD"><span>Guard</span></label>
+              <label class="chip"><input type="checkbox" name="feature" value="GATED_ACCESS"><span>Gated access</span></label>
+              <label class="chip"><input type="checkbox" name="feature" value="EV_CHARGING"><span>EV charging</span></label>
+              <label class="chip"><input type="checkbox" name="feature" value="COVERED"><span>Covered</span></label>
+            </div>
+          </fieldset>
+          <div class="field listing-form__narrow">
+            <label class="field__label" for="l-capacity">Number of spaces</label>
+            <input class="input" id="l-capacity" name="capacity" type="number" inputmode="numeric" min="1" max="500" step="1" required aria-describedby="l-capacity-message" data-capacity>
+            <p class="field__message field__message--error" id="l-capacity-message" data-message-for="capacity"></p>
+          </div>
+        </fieldset>
+
+        <fieldset class="listing-form__group">
+          <legend class="host-section__title">Prices</legend>
+          <p class="host-section__text" id="prices-text">Set at least one. Leave a price empty to not offer that kind of booking. Price changes apply to new bookings only.</p>
+          <div class="listing-form__prices">
+            <div class="field">
+              <label class="field__label" for="price-hourly_paise">Per hour</label>
+              <div class="input-affix"><span aria-hidden="true">₹</span>
+                <input class="input" id="price-hourly_paise" name="price_hourly_paise" type="text" inputmode="decimal" autocomplete="off" maxlength="9" aria-describedby="price-hourly_paise-message">
+              </div>
+              <p class="field__message field__message--error" id="price-hourly_paise-message" data-message-for="price_hourly_paise"></p>
+            </div>
+            <div class="field">
+              <label class="field__label" for="price-daily_paise">Per day</label>
+              <div class="input-affix"><span aria-hidden="true">₹</span>
+                <input class="input" id="price-daily_paise" name="price_daily_paise" type="text" inputmode="decimal" autocomplete="off" maxlength="9" aria-describedby="price-daily_paise-message">
+              </div>
+              <p class="field__message field__message--error" id="price-daily_paise-message" data-message-for="price_daily_paise"></p>
+            </div>
+            <div class="field">
+              <label class="field__label" for="price-monthly_paise">Per month</label>
+              <div class="input-affix"><span aria-hidden="true">₹</span>
+                <input class="input" id="price-monthly_paise" name="price_monthly_paise" type="text" inputmode="decimal" autocomplete="off" maxlength="9" aria-describedby="price-monthly_paise-message">
+              </div>
+              <p class="field__message field__message--error" id="price-monthly_paise-message" data-message-for="price_monthly_paise"></p>
+            </div>
+          </div>
+        </fieldset>
+
+        <p class="account-form__problem" role="alert" data-problem></p>
+        <div class="listing-form__submit"><button class="button" type="submit" data-submit>Save listing</button></div>
+      </form>
+
+      <section class="host-section" aria-labelledby="photos-title" data-photos-section hidden>
+        <h2 class="host-section__title" id="photos-title" tabindex="-1">Photos</h2>
+        <p class="host-section__text" data-photos-text>Up to 8 photos: JPEG, PNG or WebP, at most 5 MB each. Show the entrance and the space itself. New photos are checked by our team before drivers see them.</p>
+        <ul class="photo-grid" role="list" data-photos></ul>
+        <form class="account-form" data-photo-form novalidate>
+          <div class="field">
+            <label class="field__label" for="l-photo">Add a photo</label>
+            <input class="file-input" id="l-photo" name="file" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-describedby="l-photo-message" data-photo-file>
+            <p class="field__message field__message--error" id="l-photo-message" data-message-for="file"></p>
+          </div>
+          <p class="account-form__problem" role="alert" data-problem></p>
+          <div><button class="button button--secondary" type="submit" data-submit>Upload photo</button></div>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

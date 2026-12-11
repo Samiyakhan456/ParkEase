@@ -2,6 +2,7 @@
 // LET'S GET STARTED: the car drives out of its bay, and only once it has fully
 // left the scene does the page move on to the next section.
 import { createCarDeparture } from '../hero/car-departure.js';
+import { initMenu } from '../menu.js';
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -44,3 +45,4 @@ function initHero() {
 }
 
 initHero();
+initMenu(document.querySelector('.site-header'));

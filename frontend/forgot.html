@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reset your password | ParkEase</title>
+  <meta name="description" content="Get a link to choose a new ParkEase password.">
+  <meta name="theme-color" content="#f5f8fb">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+
+  <script type="module" src="/js/pages/forgot.js"></script>
+</head>
+<body class="app-page app-page--account">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="account">
+    <section class="account-card" aria-labelledby="forgot-title">
+      <h1 class="account-card__title" id="forgot-title">Reset your password</h1>
+      <p class="account-card__lead">Enter the email address or mobile number of your account. We will send a link to choose a new password.</p>
+
+      <form class="account-form" data-form novalidate>
+        <div class="field">
+          <label class="field__label" for="forgot-identifier">Email or mobile number</label>
+          <input class="input" id="forgot-identifier" name="identifier" type="text" autocomplete="username" inputmode="email" required aria-describedby="forgot-identifier-message" data-identifier>
+          <p class="field__message field__message--error" id="forgot-identifier-message" data-message-for="identifier"></p>
+        </div>
+        <p class="account-form__problem" role="alert" data-problem></p>
+        <button class="button account-form__submit" type="submit" data-submit>Send the link</button>
+      </form>
+
+      <div class="account-card__done" tabindex="-1" data-done hidden>
+        <p><strong>Check your email or text messages.</strong></p>
+        <p data-done-text></p>
+        <p>Nothing arrived? Check the address you typed, then <button class="text-button" type="button" data-again>send it again</button>.</p>
+      </div>
+
+      <p class="account-card__switch">Remembered it? <a class="text-link" href="/login.html">Log in</a></p>
+    </section>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

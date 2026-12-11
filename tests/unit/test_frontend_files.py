@@ -93,3 +93,25 @@ def test_scripts_never_build_html_from_strings_except_the_fixed_layout() -> None
     layout = FRONTEND.joinpath("js", "layout.js").read_text()
     assert layout.count("innerHTML") == 1  # the constant header and footer markup
     assert "${" not in layout.split("const HEADER")[1].split("function fragment")[0]
+
+
+_IMPORT = re.compile(r"import\s*\{([^}]*)\}\s*from\s*'([^']+)'", re.S)
+_EXPORT = re.compile(
+    r"^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)", re.M
+)
+
+
+def test_every_imported_name_is_exported_by_its_module() -> None:
+    """There is no build step, so a wrong import would only fail in the browser (Gate 9a)."""
+    problems = []
+    for script in sorted(FRONTEND.joinpath("js").rglob("*.js")):
+        for names, source in _IMPORT.findall(script.read_text()):
+            target = (script.parent / source).resolve()
+            if not target.is_file():
+                problems.append(f"{script.name}: no file {source}")
+                continue
+            exported = set(_EXPORT.findall(target.read_text()))
+            for name in (part.split(" as ")[0].strip() for part in names.split(",")):
+                if name and name not in exported:
+                    problems.append(f"{script.name}: {source} has no export {name}")
+    assert problems == []

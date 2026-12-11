@@ -472,7 +472,7 @@ def request_password_reset(
         )
     )
     session.commit()
-    link = f"{settings.public_base_url.rstrip('/')}/reset-password.html?token={raw}"
+    link = f"{settings.public_base_url.rstrip('/')}/reset.html?token={raw}"
     minutes = int(PASSWORD_RESET_TTL.total_seconds() // 60)
     by_email = "@" in normalise_identifier(identifier)
     to = user.email if by_email else user.phone

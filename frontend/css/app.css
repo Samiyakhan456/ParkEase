@@ -54,6 +54,26 @@
   }
 }
 
+/* Below 1100 px the app header's links move into the Menu panel (js/menu.js); Log out goes
+   with them, so a phone's header keeps the bell and My bookings. */
+@media (max-width: 1099px) {
+  .site-header--app .site-nav {
+    display: none;
+  }
+
+  .site-header--app .site-nav + .site-header__actions {
+    margin-left: auto;
+  }
+
+  .site-header--app .site-header__menu {
+    display: inline-flex;
+  }
+
+  .site-header--app .site-header__logout {
+    display: none;
+  }
+}
+
 .site-nav__link[aria-current="page"] {
   color: var(--color-accent);
   text-decoration-color: currentColor;
@@ -130,6 +150,10 @@
 
 .text-button:hover {
   text-decoration-color: currentColor;
+}
+
+.text-button--danger {
+  color: var(--color-danger);
 }
 
 .text-button svg {
@@ -561,7 +585,7 @@ button.pill-button {
   color: var(--color-accent);
 }
 
-@media (min-width: 900px) {
+@media (min-width: 1100px) {
   .site-header__bookings {
     display: none;
   }
@@ -623,4 +647,330 @@ button.pill-button {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   white-space: nowrap;
+}
+
+/* Booking statuses (spec 15.5). */
+.status-chip--confirmed,
+.status-chip--checked-in {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.status-chip--pending {
+  color: #8a4b00; /* 6.1:1 on white */
+}
+
+.status-chip--completed,
+.status-chip--expired {
+  color: var(--color-text-muted);
+}
+
+.status-chip--cancelled,
+.status-chip--failed {
+  color: var(--color-danger);
+}
+
+/* Host and listing statuses: verified is filled green, waiting is amber, refused is red. */
+.status-chip--verified,
+.status-chip--live {
+  border-color: #136c3a;
+  background: #136c3a;
+  color: #fff; /* 6.9:1 */
+}
+
+.status-chip--under-review {
+  color: #8a4b00;
+}
+
+.status-chip--not-submitted,
+.status-chip--off {
+  color: var(--color-text-muted);
+}
+
+.status-chip--rejected,
+.status-chip--suspended {
+  color: var(--color-danger);
+}
+
+/* ---------- Form dialogs (js/ui.js confirmAction, the rating and report forms) ---------- */
+.form-dialog {
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  box-shadow: 0 24px 60px rgb(var(--color-text-rgb) / 0.3);
+  color: var(--color-text);
+}
+
+.form-dialog::backdrop {
+  background: rgb(var(--color-text-rgb) / 0.55);
+}
+
+.form-dialog__bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) 0 var(--space-5);
+}
+
+.form-dialog__title {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.form-dialog__subtitle {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.form-dialog__close {
+  flex: none;
+  border-color: var(--color-line);
+}
+
+.form-dialog__body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+
+.form-dialog__text {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.form-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: 0 var(--space-5) var(--space-5);
+}
+
+@media (max-width: 479px) {
+  .form-dialog__actions .button {
+    flex: 1 1 auto;
+  }
+}
+
+.form-dialog__emphasis {
+  font-weight: 600;
+}
+
+.form-dialog__problem {
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.form-dialog__problem:empty {
+  display: none;
+}
+
+/* ---------- Danger button: actions that cancel, revoke or remove ---------- */
+.button--danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  box-shadow: none;
+  color: #ffffff;
+}
+
+.button--danger:hover {
+  border-color: #8f1c13;
+  background: #8f1c13;
+}
+
+/* ---------- Toasts (js/ui.js) ---------- */
+.toasts {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  left: var(--space-4);
+  z-index: 2000;
+  display: grid;
+  justify-items: end;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.toast {
+  max-width: 420px;
+  padding: var(--space-3) var(--space-4);
+  border-left: 4px solid var(--color-accent);
+  border-radius: var(--radius-card);
+  background: var(--color-text);
+  box-shadow: 0 12px 32px rgb(var(--color-text-rgb) / 0.3);
+  color: #ffffff;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.4;
+  animation: toast-in 200ms var(--ease-standard);
+}
+
+.toast--error {
+  border-left-color: #ff8a80;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}
+
+/* ---------- Page states: empty, error, sign-in needed (js/ui.js pageState) ---------- */
+.page-state {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+.page-state--error {
+  border-color: rgb(180 35 24 / 0.35);
+}
+
+.page-state__title {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.page-state__text {
+  max-width: 60ch;
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
+.page-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+/* ---------- Host pages: the shared navigation ---------- */
+.host-nav {
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface);
+}
+
+.host-nav__list {
+  display: flex;
+  gap: var(--space-1);
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.host-nav__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 var(--space-3);
+  border-bottom: 3px solid transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.host-nav__link:hover {
+  color: var(--color-text);
+}
+
+.host-nav__link[aria-current="page"] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.host-nav__link:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: -3px;
+}
+
+/* ---------- Data tables (host and admin pages) ---------- */
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  /* A soft shadow shows at an edge only while more columns are hidden past it: the two
+     surface-coloured covers scroll with the table and hide the shadows at either end. */
+  background:
+    linear-gradient(to right, var(--color-surface) 40%, rgb(255 255 255 / 0)) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--color-surface) 40%, rgb(255 255 255 / 0)) right / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(12 35 64 / 0.16), rgb(12 35 64 / 0)) left / 0.9rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(12 35 64 / 0.16), rgb(12 35 64 / 0)) right / 0.9rem 100% no-repeat scroll,
+    var(--color-surface);
+}
+
+.table-wrap:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Below this the table scrolls sideways instead of squeezing its columns to a word a line. */
+.table-wrap > .data-table {
+  min-width: 40rem;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.data-table th,
+.data-table td {
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--color-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.data-table thead th {
+  position: sticky;
+  top: 0;
+  background: #eef3f8;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.data-table tbody tr:hover {
+  background: rgb(var(--color-accent-rgb) / 0.04);
+}
+
+.data-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.data-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--color-text-muted);
 }

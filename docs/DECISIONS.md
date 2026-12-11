@@ -1098,6 +1098,30 @@ therefore protected `/metrics` with that comment as its token, and Prometheus wa
 `LLM_PROVIDER`), and `tests/unit/test_config.py` refuses the pattern. Values with text keep
 their trailing comments, which Compose strips.
 
+### D81. The site's own files are checked for changes on every load (found at Gate 9a)
+Pages, scripts and styles had no `Cache-Control`, so browsers reused them by their own rules.
+After an update, a browser could therefore run a new page with an old script or stylesheet:
+the new header menu showed on wide screens under a cached `app.css`. The site's files now
+answer with `Cache-Control: no-cache`, so the browser keeps them but asks each time; an
+unchanged file answers 304 by its ETag. API answers keep `no-store` (D65); uploaded photos
+under /media have random, never-reused names and keep the browser's own caching. A browser
+that cached files before this change keeps using them until they expire or the cache is
+cleared; reloading the page does not always clear them.
+
+### D82. "Occupancy now" on the host dashboard (spec 15.4, Gate 9a)
+Spec 15.4 lists occupancy without defining it. The dashboard shows bookings checked in right
+now ÷ all spaces (capacity) on the host's live listings, with "N of M spaces on your live
+listings in use" under it, and a dash when no listing is live. It is a snapshot, not an
+average over a period; the period figures stay on the earnings page.
+
+### D83. The verification history comes from the profile's dates (spec 15.4, Gate 9a)
+Spec 15.4 asks for a verification timeline, but there is no history table to read it from.
+The page builds it from what the host's profile and documents already record: when the
+profile was created, each document's upload, the last change (submitted, or the outcome with
+its reason) and, once verified, the verification date. Earlier outcomes are not kept: a host
+rejected and then verified sees only the latest. A history table can come later if the
+admin console (Gate 9b) needs one.
+
 ## Frontend (decided with the owner)
 
 ### F1. Visual design departs from spec 15.2/15.3
@@ -1235,3 +1259,59 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
   processed" notice; the host dashboard that will link to it is Gate 9 (the header's "Host a
   space" already points there).
 - The status chip style moved from `bookings.css` to `app.css`, since payouts use it too.
+
+### F8. Account and host pages (Gate 9a; owner's choices: "Three parts", "Menu button below 1100 px")
+- **Gate 9 in three parts:** 9a the account pages and the eight host pages, 9b the admin
+  console (navy sidebar, light content), 9c the demo seed, footer pages, diagrams and the
+  Lighthouse and accessibility pass.
+- **Header menu:** below 1100 px the app header's links (and Log in or Log out) move into a
+  Menu panel under the header; the landing page does this below 900 px, where its own
+  navigation runs out of room. Escape and a click outside close it, focus returns to the
+  button, and it closes on its own when the window grows past the breakpoint. The bell and
+  the ticket icon stay in the header. Signed in, the header gains an Account link. Below 480 px
+  the landing header hides its search icon so "Log in" stays on one line (search is in the
+  menu and the hero).
+- **Account pages:** `forgot.html` (send a reset link by email or mobile number; the answer is
+  the same whether or not an account exists), `reset.html` (the link in the email and text
+  now opens this page instead of `reset-password.html`, which never existed; the token is
+  removed from the address bar at once and the page sends no referrer), `verify-phone.html`
+  (send a code, enter it, or ask for a new one; the API's limits apply and its message shows) and `account.html` (profile,
+  password change, phone verification status, deactivation behind a confirmation). After a
+  password change, a reset or a deactivation the user is signed out and the sign-in page says
+  why. Sign-in accepts a 10-digit mobile number without +91, as registration stores it with
+  +91.
+- **Cancel on My bookings:** "Cancel booking" shows for bookings that can still be cancelled.
+  The dialog first asks the API what would be refunded now (all, part or nothing, or "nothing
+  to refund" for an unpaid hold) and shows the cancellation terms; "Keep booking" is the
+  default focus. After cancelling, the card is drawn again and a toast says what is on its
+  way back.
+- **Shared pieces:** `js/ui.js` (elements, links, toasts, confirmation dialogs with an optional
+  reason field, page states, status chips, busy buttons, scrolling tables) and `js/host.js`
+  (host navigation, labels for statuses, loading the host profile, the "let in or out by
+  hand" dialog, listing options). Confirmation dialogs return focus to the button that opened
+  them.
+- **Host pages:** a second row of navigation under the header (Dashboard, Listings, Bookings,
+  Earnings, Gates and scanners, Access logs, Verification), scrolling sideways on phones with
+  the current page kept in view. A signed-in user who is not a host sees "Become a host" on the
+  dashboard and a note on the others. Until a host is verified, the dashboard shows a banner
+  (with the reason when rejected or suspended) and gates cannot be added.
+- **Listing editor:** one page for new and existing listings. The map pin can be dragged or
+  placed by a click, or set from an address search through our own place search. Prices are
+  typed in rupees and sent in paise. Editing sends only what changed; changing the title,
+  description, location, address or photos of a live listing first asks, since it goes back
+  for approval. Switching a listing off asks whether to cancel its upcoming bookings
+  (default: keep them). Photos: JPEG, PNG or WebP up to 5 MB, at most 8.
+- **Opening hours:** "Open around the clock" or set hours per day, with several periods a day
+  and "Use Monday's hours every day". Midnight is 00:00 at the end of a period. When saved
+  hours or a blocked period would leave existing bookings outside, the API refuses and the
+  page lists those bookings with a link to them.
+- **Gates and scanners:** a scanner's key is shown once, in a dialog with Copy and a link to
+  the scanner page, and is cleared from the page when the dialog closes. Switching a scanner
+  off asks first.
+- **Letting a driver in or out by hand** (spec QR-R7, ACCESS-F9) is offered on the host's
+  bookings page (in for a confirmed booking, out for a parked one) and on refused scans in the
+  access log. It always needs a reason of 3 to 300 characters; the server decides, and a
+  refusal shows inside the dialog.
+- **Tables:** on narrow screens a table keeps a minimum width and scrolls sideways inside its
+  box, with a soft shadow on the side that has more; the box takes keyboard focus so it can be
+  scrolled with the arrow keys.

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Choose a new password | ParkEase</title>
+  <meta name="description" content="Choose a new ParkEase password.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+
+  <script type="module" src="/js/pages/reset.js"></script>
+</head>
+<body class="app-page app-page--account">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="account">
+    <section class="account-card" aria-labelledby="reset-title">
+      <h1 class="account-card__title" id="reset-title">Choose a new password</h1>
+      <p class="account-card__lead">Choosing a new password logs you out on every device.</p>
+
+      <form class="account-form" data-form novalidate hidden>
+        <div class="field">
+          <label class="field__label" for="reset-password">New password</label>
+          <input class="input" id="reset-password" name="new_password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required aria-describedby="reset-password-hint reset-password-message" data-password>
+          <p class="field__hint" id="reset-password-hint">At least 10 characters.</p>
+          <p class="field__message field__message--error" id="reset-password-message" data-message-for="new_password"></p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="reset-again">Type it again</label>
+          <input class="input" id="reset-again" name="again" type="password" autocomplete="new-password" maxlength="128" required aria-describedby="reset-again-message" data-again>
+          <p class="field__message field__message--error" id="reset-again-message" data-message-for="again"></p>
+        </div>
+        <p class="account-form__problem" role="alert" data-problem></p>
+        <button class="button account-form__submit" type="submit" data-submit>Save the new password</button>
+      </form>
+
+      <div class="account-card__done" role="alert" data-missing hidden>
+        <p>This page needs the link from your reset message. Links work once and expire after 30 minutes.</p>
+        <p><a class="button" href="/forgot.html">Get a new link</a></p>
+      </div>
+    </section>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

@@ -143,6 +143,87 @@
   }
 }
 
+/* ---------- Menu button and panel (js/menu.js) ---------- */
+/* The landing header shows the button where its links disappear (below 900 px); app pages
+   below 1100 px (app.css). */
+.site-header__menu {
+  display: none;
+}
+
+.site-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface);
+  box-shadow: 0 18px 32px rgb(var(--color-text-rgb) / 0.12);
+}
+
+.site-menu__list {
+  display: grid;
+  max-width: var(--page-max);
+  margin-inline: auto;
+  padding: var(--space-2) var(--gutter) var(--space-4);
+  list-style: none;
+}
+
+.site-menu__link {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.site-menu__list > li:last-child .site-menu__link {
+  border-bottom: 0;
+}
+
+.site-menu__link:hover,
+.site-menu__link[aria-current="page"] {
+  color: var(--color-accent);
+}
+
+.site-menu__link:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.pill-button {
+  white-space: nowrap;
+}
+
+@media (max-width: 899px) {
+  .site-header__menu {
+    display: inline-flex;
+  }
+}
+
+/* On the smallest phones the landing header's search button gives its room to the menu,
+   which has "Find parking". */
+@media (max-width: 479px) {
+  .site-header__search {
+    display: none;
+  }
+
+  .site-header__actions {
+    gap: var(--space-2);
+  }
+}
+
 /* ---------- Primary call to action ---------- */
 .cta {
   display: inline-flex;

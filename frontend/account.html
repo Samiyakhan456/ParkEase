@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your account | ParkEase</title>
+  <meta name="description" content="Your ParkEase account: details, password and hosting.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/account.css">
+
+  <script type="module" src="/js/pages/account.js"></script>
+</head>
+<body class="app-page app-page--account">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="account-page" aria-busy="true" data-main>
+    <h1 class="account-page__title">Your account</h1>
+    <p class="account-page__lead">Your details, your password, and hosting on ParkEase.</p>
+
+    <div class="account-page__sections" data-loading aria-hidden="true">
+      <div class="skeleton account-page__skeleton"></div>
+    </div>
+    <div data-problem-slot></div>
+
+    <div class="account-page__sections" data-content hidden>
+      <section class="account-section" aria-labelledby="details-title">
+        <h2 class="account-section__title" id="details-title">Your details</h2>
+        <form class="account-form" data-details-form novalidate>
+          <div class="field">
+            <label class="field__label" for="me-name">Name</label>
+            <input class="input" id="me-name" name="name" type="text" autocomplete="name" maxlength="100" required aria-describedby="me-name-message" data-name>
+            <p class="field__message field__message--error" id="me-name-message" data-message-for="name"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="me-email">Email address <span class="field__optional">(optional if you have a mobile number)</span></label>
+            <input class="input" id="me-email" name="email" type="email" autocomplete="email" maxlength="254" aria-describedby="me-email-note me-email-message" data-email>
+            <p class="field__hint verified-note" id="me-email-note" data-email-note></p>
+            <p class="field__message field__message--error" id="me-email-message" data-message-for="email"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="me-phone">Mobile number <span class="field__optional">(optional if you have an email address)</span></label>
+            <input class="input" id="me-phone" name="phone" type="tel" autocomplete="tel" maxlength="20" aria-describedby="me-phone-note me-phone-message" data-phone>
+            <p class="field__hint verified-note" id="me-phone-note" data-phone-note></p>
+            <p class="field__message field__message--error" id="me-phone-message" data-message-for="phone"></p>
+          </div>
+          <div class="field" data-current-field hidden>
+            <label class="field__label" for="me-current">Your current password</label>
+            <input class="input" id="me-current" name="current_password" type="password" autocomplete="current-password" maxlength="128" aria-describedby="me-current-hint me-current-message" data-current>
+            <p class="field__hint" id="me-current-hint">Needed to change your email address or mobile number.</p>
+            <p class="field__message field__message--error" id="me-current-message" data-message-for="current_password"></p>
+          </div>
+          <p class="account-form__problem" role="alert" data-problem></p>
+          <div><button class="button" type="submit" data-submit>Save changes</button></div>
+        </form>
+      </section>
+
+      <section class="account-section" aria-labelledby="password-title">
+        <h2 class="account-section__title" id="password-title">Password</h2>
+        <p class="account-section__text">Changing it logs you out on every device, this one too.</p>
+        <form class="account-form" data-password-form novalidate>
+          <div class="field">
+            <label class="field__label" for="pw-current">Current password</label>
+            <input class="input" id="pw-current" name="current_password" type="password" autocomplete="current-password" maxlength="128" required aria-describedby="pw-current-message" data-current>
+            <p class="field__message field__message--error" id="pw-current-message" data-message-for="current_password"></p>
+          </div>
+          <div class="field">
+            <label class="field__label" for="pw-new">New password</label>
+            <input class="input" id="pw-new" name="new_password" type="password" autocomplete="new-password" minlength="10" maxlength="128" required aria-describedby="pw-new-hint pw-new-message" data-new>
+            <p class="field__hint" id="pw-new-hint">At least 10 characters.</p>
+            <p class="field__message field__message--error" id="pw-new-message" data-message-for="new_password"></p>
+          </div>
+          <p class="account-form__problem" role="alert" data-problem></p>
+          <div><button class="button" type="submit" data-submit>Change password</button></div>
+        </form>
+      </section>
+
+      <section class="account-section" aria-labelledby="host-title">
+        <h2 class="account-section__title" id="host-title">Hosting</h2>
+        <p class="account-section__text" data-host-text></p>
+        <div class="account-section__actions" data-host-actions></div>
+      </section>
+
+      <section class="account-section account-section--danger" aria-labelledby="deactivate-title">
+        <h2 class="account-section__title" id="deactivate-title">Deactivate your account</h2>
+        <p class="account-section__text">You will be logged out everywhere and cannot log in again. If you host spaces, your listings stop taking new bookings. You will not be able to open your entry passes, so wait until your last booking has ended.</p>
+        <form class="account-form" data-deactivate-form novalidate>
+          <div class="field">
+            <label class="field__label" for="off-current">Current password</label>
+            <input class="input" id="off-current" name="current_password" type="password" autocomplete="current-password" maxlength="128" required aria-describedby="off-current-message" data-current>
+            <p class="field__message field__message--error" id="off-current-message" data-message-for="current_password"></p>
+          </div>
+          <p class="account-form__problem" role="alert" data-problem></p>
+          <div><button class="button button--danger" type="submit" data-submit>Deactivate account</button></div>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>
