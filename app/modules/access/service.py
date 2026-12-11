@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1004,3 +1004,27 @@ def list_host_logs(
 
 def list_all_logs(session: Session, filters: LogFilters, limit: int, offset: int) -> AccessLogPage:
     return _log_page(session, filters.conditions(), limit, offset)
+
+
+# ---------- metrics (spec 20.3, for the admin summary) ----------
+
+
+@dataclass(frozen=True)
+class ScanCounts:
+    granted: int  # QR scans that let the car in or out
+    failed: int  # QR scans refused (a repeated request is not a new attempt)
+
+
+def scan_counts(session: Session, start: datetime, end: datetime) -> ScanCounts:
+    qr_scans = and_(
+        EntryLog.scanned_at >= start,
+        EntryLog.scanned_at < end,
+        EntryLog.action.in_(("ENTRY", "EXIT")),
+        or_(EntryLog.reason_if_failed.is_(None), EntryLog.reason_if_failed != "DUPLICATE_REQUEST"),
+    )
+    granted, failed = session.execute(
+        select(func.count().filter(EntryLog.success), func.count().filter(~EntryLog.success)).where(
+            qr_scans
+        )
+    ).one()
+    return ScanCounts(int(granted), int(failed))

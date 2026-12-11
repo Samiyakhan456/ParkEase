@@ -42,3 +42,15 @@ NOTIFICATIONS_SENT = Counter(
     "Email, SMS and push notifications by channel and outcome: sent, retry, failed.",
     ["channel", "outcome"],
 )
+
+RISK_FLAGS = Counter(
+    "parkease_risk_flags_total",
+    "Risk rule matches by rule code (a new flag or a hit on an open one, spec 8.14).",
+    ["rule"],
+)
+
+PAYOUTS = Counter(
+    "parkease_payouts_total",
+    "Host payouts finished, by status: COMPLETED or FAILED (spec 8.12).",
+    ["status"],
+)

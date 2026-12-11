@@ -1,13 +1,14 @@
 // bookings.html: the driver's bookings, newest first, each with its status. A confirmed or
 // parked booking opens its QR entry pass in a dialog (QR-F1). A booking left late shows its
-// late fee and whether it was charged, is still due, or was waived (PEN-F7). Cancelling,
-// reviews and disputes arrive with later gates.
+// late fee and whether it was charged, is still due, or was waived (PEN-F7). A completed stay
+// can be rated once (REV-F1), and a paid booking can be reported as a problem up to 7 days
+// after it ends (spec 8.15 disputes); the card then shows where the report stands.
 import { initLayout } from '../layout.js';
 import { ApiError, apiAuthed } from '../api.js';
 import { loginUrl, signedInUser } from '../auth.js';
 import { VEHICLE_LABELS, formatPaise } from '../format.js';
 import { PASS_STATUSES, bookingReference, showPass } from '../pass.js';
-import { formatDateTime, formatPeriod } from '../time.js';
+import { formatDate, formatDateTime, formatPeriod } from '../time.js';
 
 initLayout({ current: 'bookings' });
 
@@ -21,6 +22,12 @@ const STATUS_LABELS = {
   EXPIRED: 'Hold ended',
   FAILED: 'Payment failed',
 };
+
+// Problems can be reported about a paid booking until 7 days after it ends (the server checks).
+const DISPUTABLE = new Set(['CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED']);
+const ACTIVE_DISPUTE = new Set(['OPEN', 'UNDER_REVIEW']);
+const DISPUTE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const RATING_WORDS = ['', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
 
 const $ = (selector) => document.querySelector(selector);
 const dom = {
@@ -36,12 +43,30 @@ const dom = {
   dialogWhen: $('[data-dialog-when]'),
   dialogPass: $('[data-dialog-pass]'),
   dialogClose: $('[data-dialog-close]'),
+  reviewDialog: $('[data-review-dialog]'),
+  reviewForm: $('[data-review-form]'),
+  reviewPlace: $('[data-review-place]'),
+  reviewComment: $('#review-comment'),
+  reviewMessage: $('[data-review-message]'),
+  reviewSubmit: $('[data-review-submit]'),
+  stars: $('[data-stars]'),
+  starsLabel: $('[data-stars-label]'),
+  disputeDialog: $('[data-dispute-dialog]'),
+  disputeForm: $('[data-dispute-form]'),
+  disputePlace: $('[data-dispute-place]'),
+  disputeReason: $('#dispute-reason'),
+  disputeMessage: $('[data-dispute-message]'),
+  disputeSubmit: $('[data-dispute-submit]'),
 };
 
 let loaded = 0;
 let total = 0;
 let opener = null;
 let fees = null; // booking id -> its late-fee payment, read once when a card needs it
+let reviews = null; // booking id -> the driver's review of it
+let disputes = null; // booking id -> the newest problem report about it
+let editing = null; // { booking, item, opener } while a review or report form is open
+let focusAfter = null; // where focus goes when a form closes after it was sent
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -102,6 +127,48 @@ function feeLine(booking) {
   return line;
 }
 
+function reviewable(booking) {
+  return booking.status === 'COMPLETED' && reviews !== null && !reviews.has(booking.id);
+}
+
+function reportable(booking) {
+  const dispute = disputes?.get(booking.id);
+  return DISPUTABLE.has(booking.status)
+    && disputes !== null
+    && !(dispute && ACTIVE_DISPUTE.has(dispute.status))
+    && Date.now() <= new Date(booking.end_time).getTime() + DISPUTE_WINDOW_MS;
+}
+
+function reviewNote(booking) {
+  const review = reviews?.get(booking.id);
+  if (!review) return null;
+  let text = `You rated this stay ${review.rating} out of 5 (${RATING_WORDS[review.rating].toLowerCase()}).`;
+  if (review.status === 'HIDDEN') text += ' Our team has hidden your review from the space\'s page.';
+  return element('p', 'booking-card__note', text);
+}
+
+function disputeNote(booking) {
+  const dispute = disputes?.get(booking.id);
+  if (!dispute) return null;
+  const note = element('div', `booking-card__report booking-card__report--${dispute.status.toLowerCase().replace('_', '-')}`);
+  const heading = {
+    OPEN: `Problem reported on ${formatDate(dispute.created_at)}`,
+    UNDER_REVIEW: 'Our team is looking into your report',
+    RESOLVED: 'Your report was resolved',
+    REJECTED: 'Your report was closed',
+  }[dispute.status];
+  note.append(element('strong', 'booking-card__report-title', heading));
+  if (ACTIVE_DISPUTE.has(dispute.status)) {
+    note.append(element('p', '', 'We will reply here and by email.'));
+  } else {
+    if (dispute.resolution) note.append(element('p', '', dispute.resolution));
+    if (dispute.refund_paise > 0) {
+      note.append(element('p', '', `A refund of ${formatPaise(dispute.refund_paise)} is on its way to your payment method.`));
+    }
+  }
+  return note;
+}
+
 function card(booking) {
   const item = element('li', 'booking-card');
   const top = element('div', 'booking-card__top');
@@ -123,8 +190,164 @@ function card(booking) {
   const address = element('p', 'booking-card__address', booking.listing.formatted_address || '');
   item.append(top, when, address, facts);
   if (booking.late_fee_paise > 0) item.append(feeLine(booking));
-  item.append(action(booking));
+  const notes = [reviewNote(booking), disputeNote(booking)].filter(Boolean);
+  item.append(...notes);
+
+  const actions = element('div', 'booking-card__actions');
+  if (reviewable(booking)) {
+    const rate = element('button', 'button booking-card__action', 'Rate your stay');
+    rate.type = 'button';
+    rate.addEventListener('click', () => openReview(booking, item, rate));
+    actions.append(rate);
+  }
+  actions.append(action(booking));
+  if (reportable(booking)) {
+    const report = element('button', 'text-button', 'Report a problem');
+    report.type = 'button';
+    report.addEventListener('click', () => openReport(booking, item, report));
+    actions.append(report);
+  }
+  item.append(actions);
   return item;
+}
+
+// ---------- rating a stay (REV-F1) and reporting a problem (disputes) ----------
+
+function place(booking) {
+  return `${booking.listing.title} · ${formatPeriod(booking.start_time, booking.end_time)}`;
+}
+
+function showStars() {
+  const rating = Number(new FormData(dom.reviewForm).get('rating')) || 0;
+  for (const [index, star] of [...dom.stars.querySelectorAll('.stars__star')].entries()) {
+    star.classList.toggle('stars__star--on', index < rating);
+  }
+  dom.starsLabel.textContent = rating ? `${rating} of 5: ${RATING_WORDS[rating]}` : 'Choose 1 to 5 stars';
+}
+
+function setMessage(target, text, field) {
+  target.textContent = text;
+  if (field) field.setAttribute('aria-invalid', text ? 'true' : 'false');
+}
+
+function openReview(booking, item, opener) {
+  editing = { booking, item, opener };
+  dom.reviewForm.reset();
+  showStars();
+  setMessage(dom.reviewMessage, '');
+  dom.reviewPlace.textContent = place(booking);
+  dom.reviewDialog.showModal();
+}
+
+function openReport(booking, item, opener) {
+  editing = { booking, item, opener };
+  dom.disputeForm.reset();
+  setMessage(dom.disputeMessage, '', dom.disputeReason);
+  dom.disputePlace.textContent = place(booking);
+  dom.disputeDialog.showModal();
+}
+
+// The card is drawn again with its new note, which takes the focus when the dialog closes.
+function finish(dialog) {
+  const { booking, item } = editing;
+  const fresh = card(booking);
+  item.replaceWith(fresh);
+  focusAfter = fresh.querySelector('.booking-card__note, .booking-card__report') || fresh;
+  focusAfter.tabIndex = -1;
+  dialog.close();
+}
+
+async function send(button, request) {
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  try {
+    return await request();
+  } finally {
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+  }
+}
+
+dom.stars.addEventListener('change', () => {
+  showStars();
+  setMessage(dom.reviewMessage, '');
+});
+
+dom.reviewForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const rating = Number(new FormData(dom.reviewForm).get('rating'));
+  if (!rating) {
+    setMessage(dom.reviewMessage, 'Choose a rating from 1 to 5 stars.');
+    dom.stars.querySelector('.stars__input').focus();
+    return;
+  }
+  const comment = dom.reviewComment.value.trim();
+  const { booking } = editing;
+  try {
+    const review = await send(dom.reviewSubmit, () => apiAuthed(
+      'POST',
+      `/bookings/${encodeURIComponent(booking.id)}/review`,
+      { body: { rating, comment: comment || null } },
+    ));
+    reviews.set(booking.id, review);
+    finish(dom.reviewDialog);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      window.location.assign(loginUrl());
+    } else if (error instanceof ApiError && error.code === 'ALREADY_REVIEWED') {
+      setMessage(dom.reviewMessage, 'You have already rated this stay.');
+    } else {
+      setMessage(dom.reviewMessage, error.message);
+    }
+  }
+});
+
+dom.disputeForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const reason = dom.disputeReason.value.trim();
+  if (reason.length < 10) {
+    setMessage(dom.disputeMessage, 'Tell us a little more: at least 10 characters.', dom.disputeReason);
+    dom.disputeReason.focus();
+    return;
+  }
+  const { booking } = editing;
+  try {
+    const dispute = await send(dom.disputeSubmit, () => apiAuthed(
+      'POST',
+      `/bookings/${encodeURIComponent(booking.id)}/disputes`,
+      { body: { reason } },
+    ));
+    disputes.set(booking.id, dispute);
+    finish(dom.disputeDialog);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      window.location.assign(loginUrl());
+    } else if (error instanceof ApiError && error.code === 'DISPUTE_ALREADY_OPEN') {
+      setMessage(dom.disputeMessage, 'You have already reported a problem with this booking. Our team is looking into it.', dom.disputeReason);
+    } else if (error instanceof ApiError && error.details?.reason === 'window_closed') {
+      setMessage(dom.disputeMessage, 'Problems can be reported up to 7 days after a booking ends.', dom.disputeReason);
+    } else {
+      setMessage(dom.disputeMessage, error.message, dom.disputeReason);
+    }
+  }
+});
+
+dom.disputeReason.addEventListener('input', () => {
+  if (dom.disputeReason.getAttribute('aria-invalid') === 'true') setMessage(dom.disputeMessage, '', dom.disputeReason);
+});
+
+// Cancel and the close button leave without sending. A click outside does not close these
+// forms, so typed text is not lost by accident; Escape still does.
+for (const dialog of [dom.reviewDialog, dom.disputeDialog]) {
+  for (const button of dialog.querySelectorAll('[data-form-close]')) {
+    button.addEventListener('click', () => dialog.close());
+  }
+  dialog.addEventListener('close', () => {
+    const target = focusAfter || editing?.opener;
+    focusAfter = null;
+    editing = null;
+    target?.focus();
+  });
 }
 
 function showProblem(message) {
@@ -145,9 +368,36 @@ async function loadFees() {
   }
 }
 
+// The driver's reviews and problem reports (the newest 100 of each), keyed by booking. Without
+// them a card offers no rating or report: the server would refuse a second one anyway.
+async function loadReviews() {
+  try {
+    const list = await apiAuthed('GET', '/reviews/mine', { params: { limit: 100 } });
+    reviews = new Map(list.items.map((review) => [review.booking_id, review]));
+  } catch {
+    reviews = null;
+  }
+}
+
+async function loadDisputes() {
+  try {
+    const list = await apiAuthed('GET', '/disputes/mine', { params: { limit: 100 } });
+    disputes = new Map();
+    for (const dispute of list.items) { // newest first: keep the newest per booking
+      if (!disputes.has(dispute.booking_id)) disputes.set(dispute.booking_id, dispute);
+    }
+  } catch {
+    disputes = null;
+  }
+}
+
 async function loadPage() {
   const page = await apiAuthed('GET', '/bookings', { params: { limit: PAGE_SIZE, offset: loaded } });
-  if (fees === null && page.items.some((booking) => booking.late_fee_paise > 0)) await loadFees();
+  const extra = [];
+  if (fees === null && page.items.some((booking) => booking.late_fee_paise > 0)) extra.push(loadFees());
+  if (reviews === null && page.items.some((booking) => booking.status === 'COMPLETED')) extra.push(loadReviews());
+  if (disputes === null && page.items.some((booking) => DISPUTABLE.has(booking.status))) extra.push(loadDisputes());
+  await Promise.all(extra);
   total = page.total;
   loaded += page.items.length;
   dom.list.append(...page.items.map(card));

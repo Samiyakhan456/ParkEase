@@ -17,10 +17,12 @@ transaction.
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal, cast
 
 from geoalchemy2 import WKTElement
-from sqlalchemy import Boolean, ColumnElement, func, select
+from sqlalchemy import Boolean, ColumnElement, and_, func, or_, select, update
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.orm import Session
 
@@ -980,6 +982,81 @@ def listing_ids_of_host(session: Session, host_id: uuid.UUID) -> list[uuid.UUID]
     )
 
 
+def host_ids_with_listings(session: Session) -> list[uuid.UUID]:
+    """Hosts with at least one listing, whatever its status (the weekly digest)."""
+    return list(
+        session.execute(
+            select(ParkingSpot.host_id).distinct().order_by(ParkingSpot.host_id)
+        ).scalars()
+    )
+
+
+@dataclass(frozen=True)
+class SimilarListing:
+    listing_id: uuid.UUID
+    host_id: uuid.UUID
+    why: str  # "location" or "title"
+
+
+def similar_listings_of_other_hosts(
+    session: Session, listing_id: uuid.UUID, within_m: float
+) -> list[SimilarListing]:
+    """Older listings of other hosts at (nearly) the same spot or with the same title (case
+    and spacing ignored): the Risk module's listing abuse rule (spec 8.14). Only older ones,
+    so the host who was copied is not the one flagged."""
+    spot = session.get(ParkingSpot, listing_id)
+    if spot is None:
+        return []
+    same_title = func.lower(func.regexp_replace(func.trim(ParkingSpot.title), r"\s+", " ", "g"))
+    wanted = " ".join(spot.title.split()).lower()
+    near = func.ST_DWithin(ParkingSpot.location, spot.location, within_m)
+    rows = session.execute(
+        select(ParkingSpot.id, ParkingSpot.host_id, near, same_title == wanted)
+        .where(
+            ParkingSpot.host_id != spot.host_id,
+            ParkingSpot.created_at < spot.created_at,
+            or_(near, same_title == wanted),
+        )
+        .order_by(ParkingSpot.created_at, ParkingSpot.id)
+        .limit(20)
+    ).all()
+    return [SimilarListing(row[0], row[1], "location" if row[2] else "title") for row in rows]
+
+
+def count_rejected(session: Session, host_id: uuid.UUID) -> int:
+    """The host's listings that are rejected now (spec 8.14)."""
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(ParkingSpot)
+            .where(ParkingSpot.host_id == host_id, ParkingSpot.verification_status == "REJECTED")
+        )
+        or 0
+    )
+
+
+# ---------- ratings (REV-R4; written by the Review module) ----------
+
+
+def lock_for_rating(session: Session, listing_id: uuid.UUID) -> bool:
+    """Lock the listing's row so concurrent reviews recompute its rating one after another.
+    False if there is no such listing."""
+    locked = session.scalar(
+        select(ParkingSpot.id).where(ParkingSpot.id == listing_id).with_for_update()
+    )
+    return locked is not None
+
+
+def set_rating(session: Session, listing_id: uuid.UUID, average: Decimal, count: int) -> None:
+    """Store a listing's rating aggregates, in the caller's transaction (REV-R4). A rating is not
+    an edit by the host: `updated_at` is left alone."""
+    session.execute(
+        update(ParkingSpot)
+        .where(ParkingSpot.id == listing_id)
+        .values(rating_avg=average, rating_count=count, updated_at=ParkingSpot.updated_at)
+    )
+
+
 def live_spot_capacities(
     session: Session,
     *,
@@ -1000,3 +1077,28 @@ def live_spot_capacities(
         conditions.append(ParkingSpot.id.in_(list(among)))
     rows = session.execute(select(ParkingSpot.id, ParkingSpot.capacity).where(*conditions))
     return {row[0]: int(row[1]) for row in rows}
+
+
+# ---------- metrics (spec 20.3, for the admin summary) ----------
+
+
+@dataclass(frozen=True)
+class SupplyCounts:
+    live: int  # listings searchable now (LIST-R2)
+    live_capacity: int  # their spaces in total
+    created: int  # listings created in the period
+    created_live: int  # of those, live now
+
+
+def supply_counts(session: Session, start: datetime, end: datetime) -> SupplyCounts:
+    live = and_(*_live_conditions(session))
+    in_period = and_(ParkingSpot.created_at >= start, ParkingSpot.created_at < end)
+    row = session.execute(
+        select(
+            func.count().filter(live),
+            func.coalesce(func.sum(ParkingSpot.capacity).filter(live), 0),
+            func.count().filter(in_period),
+            func.count().filter(in_period & live),
+        )
+    ).one()
+    return SupplyCounts(int(row[0]), int(row[1]), int(row[2]), int(row[3]))

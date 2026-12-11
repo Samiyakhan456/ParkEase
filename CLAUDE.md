@@ -102,7 +102,8 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
 | G4 | Availability, bookings, reservation expiry, quotes (100-parallel concurrency test) | Done (approved) |
 | G5 | Payments: provider interface, mock checkout, webhooks, ledger, refunds | Done (approved) |
 | G6 | QR credentials, gates/devices, scan endpoint, scanner UI | Done (approved) |
-| G7 | Penalties, notifications, scheduled jobs | Done (awaiting approval) |
-| G8 | Reviews, earnings/payouts, risk, disputes/admin, metrics, Redis features, load test | Not started |
+| G7 | Penalties, notifications, scheduled jobs | Done (approved) |
+| G8a | Reviews, earnings/payouts, disputes, risk, admin API, metrics summary; rating, problem report, listing reviews and host earnings screens | Done (awaiting approval) |
+| G8b | Redis features, observability, Redis-degradation tests, load test | Not started |
 | G9 | Frontend polish, accessibility, demo seed, README diagrams, traceability complete | Not started |
 | G10 | Optional AI track | Not started |

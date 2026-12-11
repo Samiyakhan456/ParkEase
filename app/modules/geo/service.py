@@ -8,15 +8,16 @@ for live listings and only adds caching, validation and analytics on top.
 import hashlib
 import json
 import math
-import re
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core import clock
+from app.core import analytics, clock
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.logging import get_logger
@@ -47,7 +48,6 @@ VERSION_PRECISION = 5  # invalidation cells (about 4.9 km x 4.9 km)
 MAX_CACHED_CANDIDATES = 2000  # larger areas are searched directly, without the cache
 MAX_VERSION_CELLS = 400
 STORED_ORIGIN_DECIMALS = 3  # search_events keep the origin to about 110 m (DECISIONS D27)
-SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 # Nominatim's usage policy: at most one request a second from the whole application.
 PLACE_LOOKUP_UPSTREAM = Rule("place_lookup_upstream", 1, 1.0)
 _METRES_PER_DEGREE_LATITUDE = 110_574.0  # the smallest value (at the equator): widest box
@@ -211,7 +211,7 @@ def invalidate_listing(session: Session, cache: GeoCache, listing_id: uuid.UUID)
 
 def _session_id(raw: str | None) -> str | None:
     """Analytics must never break search: an unusable header is ignored."""
-    return raw if raw is not None and SESSION_ID.match(raw) else None
+    return analytics.clean_session_id(raw)
 
 
 def _record(
@@ -392,3 +392,29 @@ def find_places(
     cache.put_places(key, found)
     log.info("geo.places_looked_up", query_length=len(query), results=len(found))
     return PlacePage(items=[PlaceResult(**place) for place in found])
+
+
+# ---------- metrics (spec 20.3, for the admin summary) ----------
+
+
+def count_searches(session: Session, start: datetime, end: datetime) -> int:
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(SearchEvent)
+            .where(SearchEvent.created_at >= start, SearchEvent.created_at < end)
+        )
+        or 0
+    )
+
+
+def first_searches(session: Session, session_ids: Collection[str]) -> dict[str, datetime]:
+    """Each search session's first search (search-to-booking time)."""
+    if not session_ids:
+        return {}
+    rows = session.execute(
+        select(SearchEvent.session_id, func.min(SearchEvent.created_at))
+        .where(SearchEvent.session_id.in_(list(session_ids)))
+        .group_by(SearchEvent.session_id)
+    ).all()
+    return {str(row[0]): row[1] for row in rows}

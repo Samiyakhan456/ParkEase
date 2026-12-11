@@ -28,7 +28,7 @@
   <main id="main" class="bookings" aria-busy="true" data-bookings>
     <header class="bookings__intro">
       <h1 class="bookings__title">My bookings</h1>
-      <p class="bookings__lead">Open a confirmed booking to show its entry pass at the gate.</p>
+      <p class="bookings__lead">Open a confirmed booking to show its entry pass at the gate. After your stay, rate it or report a problem.</p>
     </header>
 
     <div class="bookings__loading" data-loading aria-hidden="true">
@@ -64,6 +64,79 @@
       </button>
     </div>
     <div class="pass-dialog__body" data-dialog-pass></div>
+  </dialog>
+
+  <dialog class="form-dialog" aria-labelledby="review-title" data-review-dialog>
+    <form class="form-dialog__form" novalidate data-review-form>
+      <div class="form-dialog__bar">
+        <div>
+          <h2 class="form-dialog__title" id="review-title">Rate your stay</h2>
+          <p class="form-dialog__subtitle" data-review-place></p>
+        </div>
+        <button class="icon-button form-dialog__close" type="button" aria-label="Close" data-form-close>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="form-dialog__body">
+        <fieldset class="stars" aria-describedby="review-message">
+          <legend class="field__label">Your rating</legend>
+          <div class="stars__options" data-stars>
+            <input class="stars__input visually-hidden" type="radio" name="rating" value="1" id="rating-1">
+            <label class="stars__star" for="rating-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.6l2.55 5.2 5.75.83-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.63l5.75-.83z"/></svg><span class="visually-hidden">1 star, Poor</span></label>
+            <input class="stars__input visually-hidden" type="radio" name="rating" value="2" id="rating-2">
+            <label class="stars__star" for="rating-2"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.6l2.55 5.2 5.75.83-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.63l5.75-.83z"/></svg><span class="visually-hidden">2 stars, Fair</span></label>
+            <input class="stars__input visually-hidden" type="radio" name="rating" value="3" id="rating-3">
+            <label class="stars__star" for="rating-3"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.6l2.55 5.2 5.75.83-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.63l5.75-.83z"/></svg><span class="visually-hidden">3 stars, Good</span></label>
+            <input class="stars__input visually-hidden" type="radio" name="rating" value="4" id="rating-4">
+            <label class="stars__star" for="rating-4"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.6l2.55 5.2 5.75.83-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.63l5.75-.83z"/></svg><span class="visually-hidden">4 stars, Very good</span></label>
+            <input class="stars__input visually-hidden" type="radio" name="rating" value="5" id="rating-5">
+            <label class="stars__star" for="rating-5"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.6l2.55 5.2 5.75.83-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.63l5.75-.83z"/></svg><span class="visually-hidden">5 stars, Excellent</span></label>
+          </div>
+          <p class="stars__label" aria-hidden="true" data-stars-label>Choose 1 to 5 stars</p>
+        </fieldset>
+        <div class="field">
+          <label class="field__label" for="review-comment">What was it like? <span class="field__optional">(optional)</span></label>
+          <textarea class="input textarea" id="review-comment" name="comment" rows="4" maxlength="1000" aria-describedby="review-comment-hint"></textarea>
+          <p class="field__hint" id="review-comment-hint">Shown on the space's page with your first name.</p>
+        </div>
+        <p class="field__message field__message--error" id="review-message" data-review-message></p>
+      </div>
+      <div class="form-dialog__actions">
+        <button class="button button--secondary" type="button" data-form-close>Cancel</button>
+        <button class="button" type="submit" data-review-submit>Post review</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="form-dialog" aria-labelledby="dispute-title" data-dispute-dialog>
+    <form class="form-dialog__form" novalidate data-dispute-form>
+      <div class="form-dialog__bar">
+        <div>
+          <h2 class="form-dialog__title" id="dispute-title">Report a problem</h2>
+          <p class="form-dialog__subtitle" data-dispute-place></p>
+        </div>
+        <button class="icon-button form-dialog__close" type="button" aria-label="Close" data-form-close>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="form-dialog__body">
+        <p class="form-dialog__text">Tell us what went wrong with this booking. Our team will look into it and reply here and by email, with a refund if one is due.</p>
+        <div class="field">
+          <label class="field__label" for="dispute-reason">What happened?</label>
+          <textarea class="input textarea" id="dispute-reason" name="reason" rows="5" minlength="10" maxlength="1000" required aria-describedby="dispute-reason-hint dispute-message"></textarea>
+          <p class="field__hint" id="dispute-reason-hint">At least 10 characters.</p>
+        </div>
+        <p class="field__message field__message--error" id="dispute-message" data-dispute-message></p>
+      </div>
+      <div class="form-dialog__actions">
+        <button class="button button--secondary" type="button" data-form-close>Cancel</button>
+        <button class="button" type="submit" data-dispute-submit>Send report</button>
+      </div>
+    </form>
   </dialog>
 
   <div data-site-footer></div>

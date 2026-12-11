@@ -50,6 +50,14 @@ const timeOnly = new Intl.DateTimeFormat('en-IN', {
   timeZone: TIME_ZONE, hour: 'numeric', minute: '2-digit',
 });
 const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE });
+const dateOnly = new Intl.DateTimeFormat('en-IN', {
+  timeZone: TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric',
+});
+
+// "11 Dec 2026" in India time.
+export function formatDate(value) {
+  return dateOnly.format(new Date(value));
+}
 
 // "Fri, 11 Dec, 5:30 pm" in India time.
 export function formatDateTime(value) {

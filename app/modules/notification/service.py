@@ -37,6 +37,8 @@ from app.modules.notification import templates
 from app.modules.notification.channels import Channels
 from app.modules.notification.models import Notification
 from app.modules.notification.schemas import NotificationPage, NotificationResponse
+from app.modules.payment import service as payment_service
+from app.modules.review import service as review_service
 
 log = get_logger("app.notification")
 
@@ -80,6 +82,8 @@ def notify(
     if notification_type in templates.KEY_TYPES:
         user = identity_service.get_users(session, [user_id]).get(user_id)
         external = _external_channel(user)
+        if external == "SMS" and notification_type in templates.EMAIL_ONLY_TYPES:
+            external = None
         if external is not None:
             channels.append(external)
     created = 0
@@ -207,6 +211,64 @@ def listing_moderated(session: Session, listing_id: uuid.UUID, action: str, even
     notify(session, host_user, "listing_moderated", payload, subject_id=f"event{event_id}")
 
 
+def dispute_opened(
+    session: Session,
+    booking_id: uuid.UUID,
+    dispute_id: uuid.UUID,
+    opened_as: str,
+    driver_id: uuid.UUID,
+    host_user_id: uuid.UUID,
+) -> None:
+    """Spec 8.15: the side that opened a dispute is told it was received, the other side that
+    it was opened (in-app)."""
+    booking = _booking(session, booking_id)
+    if booking is None:
+        return
+    opener, other = (
+        (driver_id, host_user_id) if opened_as == "DRIVER" else (host_user_id, driver_id)
+    )
+    for user_id, side in ((opener, "own"), (other, "other")):
+        payload = _booking_payload(
+            session,
+            booking,
+            dispute_id=str(dispute_id),
+            opened_as=opened_as,
+            side=side,
+            to="driver" if user_id == driver_id else "host",
+        )
+        notify(session, user_id, "dispute_opened", payload, subject_id=dispute_id)
+
+
+def dispute_resolved(
+    session: Session,
+    booking_id: uuid.UUID,
+    dispute_id: uuid.UUID,
+    driver_id: uuid.UUID,
+    host_user_id: uuid.UUID,
+    **settlement: Any,
+) -> None:
+    """Spec 8.15: both sides learn how a dispute was settled (in-app and email)."""
+    booking = _booking(session, booking_id)
+    if booking is None:
+        return
+    for user_id, to in ((driver_id, "driver"), (host_user_id, "host")):
+        payload = _booking_payload(
+            session, booking, dispute_id=str(dispute_id), to=to, **settlement
+        )
+        notify(session, user_id, "dispute_resolved", payload, subject_id=dispute_id)
+
+
+def payout_processed(
+    session: Session, host_id: uuid.UUID, payout_id: uuid.UUID, net_paise: int, bookings: int
+) -> None:
+    """Spec 8.13: the host is told a payout was sent (in-app and email or SMS)."""
+    standing = host_service.get_standing(session, host_id)
+    if standing is None:
+        return
+    payload = {"payout_id": str(payout_id), "net_paise": net_paise, "bookings": bookings}
+    notify(session, standing.user_id, "payout_processed", payload, subject_id=payout_id)
+
+
 # ---------- scheduled jobs (spec 8.13) ----------
 
 
@@ -237,6 +299,40 @@ def overstays(session: Session) -> int:
         )
         created += notify(
             session, booking.user_id, "overstay_detected", payload, subject_id=booking.id
+        )
+    return created
+
+
+def weekly_digest(session: Session) -> int:
+    """Spec 8.13: each host with listings hears how the last 7 days went (bookings made,
+    earnings, rating and its change). A quiet week sends nothing (DECISIONS D70). The worker
+    runs this once a week; the week in the dedupe key keeps it once per week anyway."""
+    end = clock.now()
+    start = end - timedelta(days=7)
+    year, week, _ = end.astimezone(templates.INDIA).isocalendar()
+    created = 0
+    host_ids = listing_service.host_ids_with_listings(session)
+    for host_id, standing in host_service.get_standings(session, set(host_ids)).items():
+        listings = listing_service.listing_ids_of_host(session, host_id)
+        bookings = booking_service.count_paid_bookings(session, listings, start, end)
+        earned = payment_service.host_figures(session, host_id, start, end).net_paise
+        rating = review_service.host_rating_change(session, host_id, start)
+        if not (bookings or earned or rating.new_reviews):
+            continue
+        payload = {
+            "host_id": str(host_id),
+            "bookings": bookings,
+            "net_paise": earned,
+            "rating": None if rating.now is None else str(rating.now),
+            "rating_before": None if rating.before is None else str(rating.before),
+            "new_reviews": rating.new_reviews,
+        }
+        created += notify(
+            session,
+            standing.user_id,
+            "host_weekly_digest",
+            payload,
+            subject_id=f"{host_id}:{year}-W{week:02d}",
         )
     return created
 

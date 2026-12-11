@@ -46,6 +46,9 @@ from app.modules.availability.service import HeldWindow, Interval
 from app.modules.booking import pricing
 from app.modules.booking.models import HOLDING_STATUSES, Booking, BookingStatusHistory
 from app.modules.booking.schemas import (
+    AdminBooking,
+    AdminBookingDetail,
+    AdminBookingPage,
     BookingListing,
     BookingPage,
     BookingResponse,
@@ -59,6 +62,7 @@ from app.modules.booking.schemas import (
     PriceBreakdown,
     QuoteRequest,
     QuoteResponse,
+    StatusChange,
 )
 from app.modules.host import service as host_service
 from app.modules.listing import service as listing_service
@@ -373,6 +377,76 @@ def _responses(session: Session, bookings: list[Booking]) -> list[BookingRespons
     return [_response(booking, cards.get(booking.spot_id), now) for booking in bookings]
 
 
+def _admin_bookings(session: Session, bookings: list[Booking]) -> list[AdminBooking]:
+    return [
+        AdminBooking(**response.model_dump(), user_id=booking.user_id)
+        for booking, response in zip(bookings, _responses(session, bookings), strict=True)
+    ]
+
+
+def admin_list(
+    session: Session,
+    status: BookingStatus | None,
+    user_id: uuid.UUID | None,
+    listing_id: uuid.UUID | None,
+    start: datetime | None,
+    end: datetime | None,
+    limit: int,
+    offset: int,
+) -> AdminBookingPage:
+    """ADMIN-F4: bookings by status, driver, listing and start time, latest start first."""
+    conditions: list[ColumnElement[bool]] = []
+    if status is not None:
+        conditions.append(Booking.status == status)
+    if user_id is not None:
+        conditions.append(Booking.user_id == user_id)
+    if listing_id is not None:
+        conditions.append(Booking.spot_id == listing_id)
+    if start is not None:
+        conditions.append(Booking.start_time >= start)
+    if end is not None:
+        conditions.append(Booking.start_time < end)
+    total = session.scalar(select(func.count()).select_from(Booking).where(*conditions)) or 0
+    bookings = list(
+        session.execute(
+            select(Booking)
+            .where(*conditions)
+            .order_by(Booking.start_time.desc(), Booking.id)
+            .limit(limit)
+            .offset(offset)
+        ).scalars()
+    )
+    return AdminBookingPage(
+        items=_admin_bookings(session, bookings), limit=limit, offset=offset, total=total
+    )
+
+
+def admin_get(session: Session, booking_id: uuid.UUID) -> AdminBookingDetail:
+    """ADMIN-F4: one booking and every status change it went through."""
+    booking = session.get(Booking, booking_id)
+    if booking is None:
+        raise _not_found()
+    history = session.execute(
+        select(BookingStatusHistory)
+        .where(BookingStatusHistory.booking_id == booking_id)
+        .order_by(BookingStatusHistory.id)
+    ).scalars()
+    return AdminBookingDetail(
+        **_admin_bookings(session, [booking])[0].model_dump(),
+        history=[
+            StatusChange(
+                from_status=cast(BookingStatus | None, row.from_status),
+                to_status=cast(BookingStatus, row.to_status),
+                actor=row.actor,
+                reason=row.reason,
+                request_id=row.request_id,
+                at=row.created_at,
+            )
+            for row in history
+        ],
+    )
+
+
 # ---------- the lifecycle (BOOK-R8/R9) ----------
 
 
@@ -537,6 +611,7 @@ def create_booking(
     meta: RequestMeta,
     *,
     open_payment: PaymentOpener,
+    search_session: str | None = None,
 ) -> CreatedBooking:
     key = idempotency.check_key(idempotency_key)
     scope = f"{IDEMPOTENCY_SCOPE}:{principal.user_id}"
@@ -561,6 +636,13 @@ def create_booking(
         raise
     body = _response(booking, card, clock.now()).model_dump(mode="json")
     idempotency.finish(session, scope, key, 201, body)
+    analytics.record(
+        session,
+        analytics.BOOKING_CREATED,
+        user_id=principal.user_id,
+        session_id=analytics.clean_session_id(search_session),
+        payload={"booking_id": str(booking.id), "listing_id": str(data.listing_id)},
+    )
     session.commit()
     log.info(
         "booking.created",
@@ -675,6 +757,8 @@ def _reserve(
             "booking_id": str(booking.id),
             "listing_id": str(spot.id),
             "user_id": str(principal.user_id),
+            "start": booking.start_time.isoformat(),
+            "end": booking.end_time.isoformat(),
         },
     )
     session.flush()
@@ -1231,6 +1315,44 @@ def notice_bookings(
     return {booking.id: _notice(booking) for booking in bookings.scalars()}
 
 
+def recent_statuses(session: Session, user_id: uuid.UUID, limit: int) -> list[str]:
+    """The statuses of the user's last `limit` bookings that were paid for (so not
+    PENDING, EXPIRED or FAILED), newest first (the Risk module's cancellation rule)."""
+    return list(
+        session.execute(
+            select(Booking.status)
+            .where(
+                Booking.user_id == user_id,
+                Booking.status.in_(("CONFIRMED", "CHECKED_IN", "COMPLETED", "CANCELLED")),
+            )
+            .order_by(Booking.created_at.desc(), Booking.id)
+            .limit(limit)
+        ).scalars()
+    )
+
+
+def count_paid_bookings(
+    session: Session, listing_ids: Collection[uuid.UUID], start: datetime, end: datetime
+) -> int:
+    """Bookings of the listings made in [start, end) and paid for, not cancelled (the
+    weekly digest)."""
+    if not listing_ids:
+        return 0
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(Booking)
+            .where(
+                Booking.spot_id.in_(list(listing_ids)),
+                Booking.created_at >= start,
+                Booking.created_at < end,
+                Booking.status.in_(("CONFIRMED", "CHECKED_IN", "COMPLETED")),
+            )
+        )
+        or 0
+    )
+
+
 def starting_between(
     session: Session, after: datetime, until: datetime, *, limit: int = 500
 ) -> list[NoticeBooking]:
@@ -1316,3 +1438,38 @@ def available_spot_ids(
         for spot_id, capacity in capacities.items()
         if spot_id not in closed and _free_slots(capacity, busy.get(spot_id, set())) > 0
     }
+
+
+# ---------- metrics (spec 20.3, for the admin summary) ----------
+
+
+@dataclass(frozen=True)
+class DemandCounts:
+    created: int  # bookings made in the period
+    confirmed: int  # of those, confirmed at some point (paid)
+    bookers: int  # drivers with at least one confirmed booking made in the period
+    repeat_bookers: int  # of those, with two or more
+
+
+def demand_counts(session: Session, start: datetime, end: datetime) -> DemandCounts:
+    in_period = and_(Booking.created_at >= start, Booking.created_at < end)
+    was_confirmed = Booking.id.in_(
+        select(BookingStatusHistory.booking_id)
+        .where(BookingStatusHistory.to_status == "CONFIRMED")
+        .scalar_subquery()
+    )
+    created = session.scalar(select(func.count()).select_from(Booking).where(in_period)) or 0
+    per_user = (
+        select(Booking.user_id, func.count().label("bookings"))
+        .where(in_period, was_confirmed)
+        .group_by(Booking.user_id)
+        .subquery()
+    )
+    confirmed, bookers, repeat = session.execute(
+        select(
+            func.coalesce(func.sum(per_user.c.bookings), 0),
+            func.count(),
+            func.count().filter(per_user.c.bookings >= 2),
+        ).select_from(per_user)
+    ).one()
+    return DemandCounts(int(created), int(confirmed), int(bookers), int(repeat))

@@ -100,14 +100,16 @@ function signInNeeded() {
 
 // A signed-in call. `headers` may add an Idempotency-Key. Throws ApiError 401 when the
 // visitor is not signed in (or their sign-in has ended), so pages can send them to log in.
-export async function apiAuthed(method, path, { body, params = {}, headers = {}, signal } = {}) {
+export async function apiAuthed(method, path, { body, params = {}, headers = {}, signal, searchSession = false } = {}) {
   let token = await accessToken();
   if (!token) throw signInNeeded();
+  const session = searchSession ? searchSessionId() : null;
   const attempt = (bearer) => send(buildUrl(path, params), {
     method,
     headers: {
       Accept: 'application/json',
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(session ? { 'X-Search-Session': session } : {}),
       ...headers,
       Authorization: `Bearer ${bearer}`,
     },

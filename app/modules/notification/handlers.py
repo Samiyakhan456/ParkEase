@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.outbox import Event, Handler, HandlerRegistry
 from app.modules.booking import service as booking_service
+from app.modules.dispute import service as dispute_service
+from app.modules.earnings import service as earnings_service
 from app.modules.host import service as host_service
 from app.modules.listing import service as listing_service
 from app.modules.notification import service
@@ -98,6 +100,36 @@ def _listing_moderated(session: Session, event: Event) -> None:
     )
 
 
+def _dispute(session: Session, event: Event) -> None:
+    payload = event.payload
+    ids = {
+        "booking_id": uuid.UUID(payload["booking_id"]),
+        "dispute_id": uuid.UUID(payload["dispute_id"]),
+        "driver_id": uuid.UUID(payload["driver_id"]),
+        "host_user_id": uuid.UUID(payload["host_user_id"]),
+    }
+    if event.topic == dispute_service.DISPUTE_OPENED:
+        service.dispute_opened(session, opened_as=str(payload["opened_as"]), **ids)
+    else:
+        service.dispute_resolved(
+            session,
+            outcome=payload.get("outcome"),
+            refund_paise=int(payload.get("refund_paise") or 0),
+            resolution=payload.get("resolution"),
+            **ids,
+        )
+
+
+def _payout(session: Session, event: Event) -> None:
+    service.payout_processed(
+        session,
+        uuid.UUID(event.payload["host_id"]),
+        uuid.UUID(event.payload["payout_id"]),
+        int(event.payload["net_paise"]),
+        int(event.payload.get("bookings") or 0),
+    )
+
+
 def register(registry: HandlerRegistry) -> None:
     registry.register(booking_service.BOOKING_CONFIRMED, _confirmed)
     registry.register(booking_service.BOOKING_CANCELLED, _cancelled)
@@ -111,3 +143,6 @@ def register(registry: HandlerRegistry) -> None:
     registry.register(host_service.HOST_VERIFIED, _host_reviewed("VERIFIED"))
     registry.register(host_service.HOST_REJECTED, _host_reviewed("REJECTED"))
     registry.register(listing_service.LISTING_MODERATED, _listing_moderated)
+    registry.register(dispute_service.DISPUTE_OPENED, _dispute)
+    registry.register(dispute_service.DISPUTE_RESOLVED, _dispute)
+    registry.register(earnings_service.PAYOUT_COMPLETED, _payout)

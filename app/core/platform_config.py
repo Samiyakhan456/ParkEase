@@ -5,8 +5,9 @@ booking's `pricing_snapshot`, so a later change never alters an existing booking
 BOOK-R7). A missing or malformed row falls back to its default and is logged, so a
 configuration mistake never stops bookings. Admins edit the rows from Gate 8 (audited).
 
-`nearby_cache_ttl_seconds` stays an environment setting (DECISIONS D26); `risk_rules` and
-`qr_active_kid` join with the modules that use them.
+`nearby_cache_ttl_seconds` stays an environment setting (DECISIONS D26), and so does
+`qr_active_kid` (with the signing secrets it names). `risk_rules` holds the thresholds of the
+risk rules (spec 8.14).
 """
 
 import uuid
@@ -65,6 +66,28 @@ class PenaltyPolicy(_Frozen):
     fee_per_block_paise: int = Field(5000, ge=0, le=10_000_000)
 
 
+class RiskRules(_Frozen):
+    """Thresholds of the risk rules (spec 8.14); a stored `risk_rules` row may set some of them,
+    the rest keep these defaults."""
+
+    failed_scans: int = Field(5, ge=1)  # RISK_FAILED_QR_SCANS: at least this many...
+    failed_scans_minutes: int = Field(10, ge=1, le=1440)  # ...within this many minutes
+    duplicate_bookings: int = Field(3, ge=2)  # RISK_DUPLICATE_BOOKING
+    duplicate_booking_minutes: int = Field(10, ge=1, le=1440)
+    bookings_per_hour: int = Field(10, ge=1)  # RISK_SUSPICIOUS_BOOKING_PATTERN: more than this
+    short_booking_minutes: int = Field(60, ge=1, le=1440)  # a "very short" booking lasts at most
+    short_cancellations: int = Field(5, ge=1)  # this many short bookings cancelled...
+    short_cancellation_hours: int = Field(24, ge=1, le=720)  # ...within this many hours
+    payment_failures: int = Field(3, ge=1)  # RISK_PAYMENT_FAILURES
+    payment_failure_minutes: int = Field(30, ge=1, le=1440)
+    cancellation_rate_bps: int = Field(5000, ge=0, le=10_000)  # RISK_CANCELLATION_PATTERN: above
+    cancellation_sample: int = Field(10, ge=1, le=100)  # over the last this many bookings...
+    cancellation_minimum: int = Field(5, ge=1, le=100)  # ...once there are at least this many
+    listings_per_day: int = Field(5, ge=1)  # RISK_HOST_LISTING_ABUSE: more than this in 24 h
+    duplicate_listing_metres: int = Field(10, ge=0, le=1000)  # another host's listing this close
+    rejected_listings: int = Field(3, ge=1)  # this many of the host's listings rejected
+
+
 class Policies(_Frozen):
     reservation_ttl_minutes: int = Field(10, ge=1, le=60)
     commission_bps_default: int = Field(1000, ge=0, le=10_000)
@@ -74,6 +97,7 @@ class Policies(_Frozen):
     entry_early_minutes: int = Field(15, ge=0, le=1440)
     exit_allowance_hours: int = Field(24, ge=0, le=720)
     min_payout_paise: int = Field(10_000, ge=0)
+    risk_rules: RiskRules = RiskRules()
 
 
 DEFAULTS = Policies()

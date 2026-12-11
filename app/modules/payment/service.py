@@ -24,11 +24,12 @@ it is retried with backoff up to five times, then left for an admin to retry or 
 """
 
 import uuid
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -40,6 +41,7 @@ from app.core.logging import get_logger
 from app.core.metrics import PAYMENT_WEBHOOKS, PAYMENTS_SETTLED
 from app.core.outbox import backoff
 from app.modules.booking import service as booking_service
+from app.modules.dispute import service as dispute_service
 from app.modules.payment import ledger
 from app.modules.payment.models import LedgerEntry, Payment, PaymentEvent
 from app.modules.payment.providers.base import (
@@ -51,10 +53,15 @@ from app.modules.payment.providers.base import (
 )
 from app.modules.payment.providers.mock import MockGateway, MockOutcome
 from app.modules.payment.schemas import (
+    AdminPayment,
+    AdminPaymentDetail,
+    AdminPaymentPage,
     AdminRefundRequest,
     CollectionStatus,
+    LedgerEntryView,
     MockGatewayDelivery,
     MockGatewayResponse,
+    PaymentEventView,
     PaymentIntentResponse,
     PaymentPage,
     PaymentResponse,
@@ -189,7 +196,7 @@ def _post(
     session: Session,
     entries: list[ledger.Entry],
     *,
-    payment_id: uuid.UUID,
+    payment_id: uuid.UUID | None,
     booking_id: uuid.UUID,
     ref: str,
 ) -> None:
@@ -815,7 +822,8 @@ def release_completed_booking(session: Session, booking_id: uuid.UUID) -> int:
     """`booking.completed` handler (spec 8.12): what the host still has pending for the
     booking becomes available for payout. Idempotent, in the dispatcher's transaction; the
     payment's lock orders it with refunds, which then come from HOST_AVAILABLE. Returns the
-    amount released. (Holding earnings back for open disputes comes with disputes, Gate 8.)"""
+    amount released. While the booking has an open dispute nothing is released (spec 8.15);
+    settling the dispute releases it (`dispute_resolved`)."""
     payment = session.scalar(
         select(Payment)
         .where(Payment.booking_id == booking_id, Payment.payment_type == "BOOKING")
@@ -823,6 +831,9 @@ def release_completed_booking(session: Session, booking_id: uuid.UUID) -> int:
         .execution_options(populate_existing=True)
     )
     if payment is None or _released(session, booking_id):
+        return 0
+    if dispute_service.has_open_dispute(session, booking_id):
+        log.info("payment.earnings_held", booking_id=str(booking_id), reason="open_dispute")
         return 0
     terms = booking_service.payment_terms(session, booking_id)
     pending = (
@@ -841,6 +852,34 @@ def release_completed_booking(session: Session, booking_id: uuid.UUID) -> int:
     _record(session, payment, "earnings_released", payment.status, payment.status)
     log.info("payment.earnings_released", booking_id=str(booking_id), amount_paise=int(pending))
     return int(pending)
+
+
+def dispute_resolved(
+    session: Session, booking_id: uuid.UUID, dispute_id: uuid.UUID, refund_paise: int
+) -> Payment | None:
+    """The `dispute.resolved` handler (spec 8.15): request the refund the admin granted
+    (capped at what is still refundable; key `refund:dispute:{dispute_id}`, so a replayed
+    event asks once), then release the host's earnings if the booking is completed and nothing
+    else holds them. Idempotent. No commit."""
+    refund = None
+    if refund_paise > 0:
+        payment = _booking_payment(session, booking_id, lock=True)
+        if payment is None or payment.status not in REFUNDABLE:
+            log.warning("payment.refund_skipped", booking_id=str(booking_id), reason="not_captured")
+        else:
+            remaining = payment.amount_paise - _refund_total(session, payment.id, paid_only=False)
+            amount = min(refund_paise, remaining)
+            if amount > 0:
+                refund = _request_refund(
+                    session,
+                    payment,
+                    amount,
+                    reason="dispute_resolved",
+                    key=f"refund:dispute:{dispute_id}",
+                )
+    if booking_service.payment_terms(session, booking_id).status == "COMPLETED":
+        release_completed_booking(session, booking_id)
+    return refund
 
 
 def pay_refund(session: Session, provider: PaymentProvider, refund_id: uuid.UUID) -> bool:
@@ -914,6 +953,284 @@ def admin_refund(
     idempotency.finish(session, scope, key, 201, body)
     session.commit()
     return CreatedRefund(201, body, replayed=False)
+
+
+# ---------- admin lookup (ADMIN-F5) ----------
+
+
+def _admin_payments(session: Session, payments: list[Payment]) -> list[AdminPayment]:
+    return [
+        AdminPayment(
+            **response.model_dump(),
+            user_id=payment.user_id,
+            provider_transaction_id=payment.provider_transaction_id,
+        )
+        for payment, response in zip(payments, _responses(session, payments), strict=True)
+    ]
+
+
+def admin_list_payments(
+    session: Session,
+    booking_id: uuid.UUID | None,
+    user_id: uuid.UUID | None,
+    status: str | None,
+    payment_type: str | None,
+    limit: int,
+    offset: int,
+) -> AdminPaymentPage:
+    conditions: list[ColumnElement[bool]] = []
+    if booking_id is not None:
+        conditions.append(Payment.booking_id == booking_id)
+    if user_id is not None:
+        conditions.append(Payment.user_id == user_id)
+    if status is not None:
+        conditions.append(Payment.status == status)
+    if payment_type is not None:
+        conditions.append(Payment.payment_type == payment_type)
+    total = session.scalar(select(func.count()).select_from(Payment).where(*conditions)) or 0
+    payments = list(
+        session.execute(
+            select(Payment)
+            .where(*conditions)
+            .order_by(Payment.created_at.desc(), Payment.id)
+            .limit(limit)
+            .offset(offset)
+        ).scalars()
+    )
+    return AdminPaymentPage(
+        items=_admin_payments(session, payments), limit=limit, offset=offset, total=total
+    )
+
+
+def admin_get_payment(session: Session, payment_id: uuid.UUID) -> AdminPaymentDetail:
+    payment = session.get(Payment, payment_id)
+    if payment is None:
+        raise _not_found()
+    events = session.execute(
+        select(PaymentEvent).where(PaymentEvent.payment_id == payment_id).order_by(PaymentEvent.id)
+    ).scalars()
+    entries = session.execute(
+        select(LedgerEntry).where(LedgerEntry.payment_id == payment_id).order_by(LedgerEntry.id)
+    ).scalars()
+    return AdminPaymentDetail(
+        **_admin_payments(session, [payment])[0].model_dump(),
+        events=[
+            PaymentEventView(
+                event_type=event.event_type,
+                from_status=event.from_status,
+                to_status=event.to_status,
+                anomaly=event.anomaly,
+                at=event.created_at,
+            )
+            for event in events
+        ],
+        ledger=[
+            LedgerEntryView(
+                account=entry.account,
+                entry_type=entry.entry_type,
+                amount_paise=entry.amount_paise,
+                ref=entry.ref,
+                at=entry.created_at,
+            )
+            for entry in entries
+        ],
+    )
+
+
+# ---------- host earnings, read from the ledger (spec 8.12, for the Earnings module) ----------
+
+
+@dataclass(frozen=True)
+class LedgerFigures:
+    """Money of one booking, or of several added up (spec 8.12, EARN-F1..F5). The host's net
+    is gross - commission - refunds + penalty_share."""
+
+    gross_paise: int = 0  # booking payments captured
+    commission_paise: int = 0  # commission kept, after refunds gave some of it back
+    refunds_paise: int = 0  # refunded to drivers
+    penalty_share_paise: int = 0  # the host's share of late fees
+
+    @property
+    def net_paise(self) -> int:
+        return (
+            self.gross_paise - self.commission_paise - self.refunds_paise + self.penalty_share_paise
+        )
+
+    def __add__(self, other: "LedgerFigures") -> "LedgerFigures":
+        return LedgerFigures(
+            self.gross_paise + other.gross_paise,
+            self.commission_paise + other.commission_paise,
+            self.refunds_paise + other.refunds_paise,
+            self.penalty_share_paise + other.penalty_share_paise,
+        )
+
+    def __sub__(self, other: "LedgerFigures") -> "LedgerFigures":
+        return LedgerFigures(
+            self.gross_paise - other.gross_paise,
+            self.commission_paise - other.commission_paise,
+            self.refunds_paise - other.refunds_paise,
+            self.penalty_share_paise - other.penalty_share_paise,
+        )
+
+
+@dataclass(frozen=True)
+class Balances:
+    """Where a host's money is (spec 8.12): pending (booking not completed, or held by a
+    dispute), available (payable), paid."""
+
+    pending_paise: int = 0
+    available_paise: int = 0
+    paid_paise: int = 0
+
+
+def _total(condition: ColumnElement[bool], *, negate: bool = False) -> Any:
+    amount = func.coalesce(func.sum(LedgerEntry.amount_paise).filter(condition), 0)
+    return -amount if negate else amount
+
+
+def _figure_columns() -> list[Any]:
+    return [
+        _total(LedgerEntry.entry_type.in_(("CAPTURE", "COMMISSION"))),
+        _total(LedgerEntry.account == ledger.PLATFORM_COMMISSION),
+        _total(LedgerEntry.entry_type == "REFUND", negate=True),
+        _total(
+            (LedgerEntry.entry_type == "PENALTY") & (LedgerEntry.account != ledger.PLATFORM_PENALTY)
+        ),
+    ]
+
+
+def _figures(row: Any) -> LedgerFigures:
+    return LedgerFigures(int(row[0]), int(row[1]), int(row[2]), int(row[3]))
+
+
+def _balance_columns(host_id: uuid.UUID) -> list[Any]:
+    return [
+        _total(LedgerEntry.account == ledger.host_pending(host_id)),
+        _total(LedgerEntry.account == ledger.host_available(host_id)),
+        _total(LedgerEntry.account == ledger.host_paid(host_id)),
+    ]
+
+
+def _host_accounts(host_id: uuid.UUID) -> list[str]:
+    return [ledger.host_pending(host_id), ledger.host_available(host_id), ledger.host_paid(host_id)]
+
+
+def _of_host(host_id: uuid.UUID) -> ColumnElement[bool]:
+    """Entries of the host's bookings: their host accounts and the platform's share."""
+    bookings = (
+        select(LedgerEntry.booking_id)
+        .where(LedgerEntry.account.in_(_host_accounts(host_id)))
+        .distinct()
+        .scalar_subquery()
+    )
+    return LedgerEntry.booking_id.in_(bookings)
+
+
+def _within(start: datetime, end: datetime) -> list[ColumnElement[bool]]:
+    return [LedgerEntry.created_at >= start, LedgerEntry.created_at < end]
+
+
+def host_figures(
+    session: Session, host_id: uuid.UUID, start: datetime, end: datetime
+) -> LedgerFigures:
+    """The host's money recorded in [start, end) (EARN-F1, F3..F5)."""
+    row = session.execute(
+        select(*_figure_columns()).where(_of_host(host_id), *_within(start, end))
+    ).one()
+    return _figures(row)
+
+
+def host_booking_figures(
+    session: Session, host_id: uuid.UUID, start: datetime, end: datetime, limit: int, offset: int
+) -> tuple[list[tuple[uuid.UUID, LedgerFigures]], int]:
+    """EARN-F2: the same per booking, latest activity first; and how many bookings."""
+    conditions = [_of_host(host_id), *_within(start, end)]
+    total = session.scalar(
+        select(func.count(func.distinct(LedgerEntry.booking_id))).where(*conditions)
+    )
+    rows = session.execute(
+        select(LedgerEntry.booking_id, *_figure_columns())
+        .where(*conditions)
+        .group_by(LedgerEntry.booking_id)
+        .order_by(func.max(LedgerEntry.id).desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return [(row[0], _figures(row[1:])) for row in rows], int(total or 0)
+
+
+def booking_figures(
+    session: Session, booking_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, LedgerFigures]:
+    """Each booking's money over its whole life (payout breakdowns, EARN-R3)."""
+    if not booking_ids:
+        return {}
+    rows = session.execute(
+        select(LedgerEntry.booking_id, *_figure_columns())
+        .where(LedgerEntry.booking_id.in_(list(booking_ids)))
+        .group_by(LedgerEntry.booking_id)
+    ).all()
+    return {row[0]: _figures(row[1:]) for row in rows}
+
+
+def host_balances(session: Session, host_id: uuid.UUID) -> Balances:
+    row = session.execute(
+        select(*_balance_columns(host_id)).where(LedgerEntry.account.in_(_host_accounts(host_id)))
+    ).one()
+    return Balances(int(row[0]), int(row[1]), int(row[2]))
+
+
+def balances_by_booking(
+    session: Session, host_id: uuid.UUID, booking_ids: Collection[uuid.UUID] | None = None
+) -> dict[uuid.UUID, Balances]:
+    """The host's balances per booking: of `booking_ids`, or of every booking with money still
+    pending or available."""
+    statement = select(LedgerEntry.booking_id, *_balance_columns(host_id)).where(
+        LedgerEntry.account.in_(_host_accounts(host_id))
+    )
+    if booking_ids is not None:
+        if not booking_ids:
+            return {}
+        statement = statement.where(LedgerEntry.booking_id.in_(list(booking_ids)))
+    rows = session.execute(statement.group_by(LedgerEntry.booking_id)).all()
+    found = {row[0]: Balances(int(row[1]), int(row[2]), int(row[3])) for row in rows}
+    if booking_ids is not None:
+        return found
+    return {
+        booking: balance
+        for booking, balance in found.items()
+        if balance.pending_paise or balance.available_paise
+    }
+
+
+def hosts_with_available_money(session: Session) -> list[uuid.UUID]:
+    """Hosts whose HOST_AVAILABLE balance is above zero: the payout job's candidates."""
+    prefix = ledger.host_available(uuid.UUID(int=0)).split(":")[0] + ":"
+    rows = session.execute(
+        select(LedgerEntry.account)
+        .where(LedgerEntry.account.startswith(prefix))
+        .group_by(LedgerEntry.account)
+        .having(func.sum(LedgerEntry.amount_paise) > 0)
+        .order_by(LedgerEntry.account)
+    ).scalars()
+    return [uuid.UUID(account.removeprefix(prefix)) for account in rows]
+
+
+def record_payout(
+    session: Session, host_id: uuid.UUID, payout_id: uuid.UUID, amounts: Mapping[uuid.UUID, int]
+) -> None:
+    """A payout the provider sent: each booking's amount moves from HOST_AVAILABLE to
+    HOST_PAID (spec 8.12; a negative amount nets a refund taken after an earlier payout). The
+    Earnings module calls this in the transaction that marks the payout COMPLETED. No commit."""
+    for booking_id, amount in sorted(amounts.items()):
+        _post(
+            session,
+            ledger.payout(amount, host_id),
+            payment_id=None,
+            booking_id=booking_id,
+            ref=f"payout:{payout_id}",
+        )
+    log.info("payment.payout_recorded", payout_id=str(payout_id), bookings=len(amounts))
 
 
 # ---------- late fees (spec 8.10, 11.5; PEN-F4..F7, PEN-R4..R7) ----------
@@ -1285,4 +1602,65 @@ def complete_mock_payment(
             MockGatewayDelivery(event_id=d.event_id, type=d.type, status_code=d.status_code)
             for d in deliveries
         ],
+    )
+
+
+# ---------- metrics (spec 20.3, for the admin summary) ----------
+
+
+@dataclass(frozen=True)
+class RevenueCounts:
+    gmv_paise: int  # booking payments captured in the period
+    commission_paise: int  # platform commission recorded in the period (after refunds)
+    captured_bookings: int  # bookings whose payment was captured in the period
+    penalty_paise: int  # late fees collected in the period (host and platform shares)
+    platform_penalty_paise: int  # the platform's share of those
+    payments_settled: int  # booking payments made in the period that succeeded or failed
+    payments_failed: int  # of those, failed
+    refunds: int  # bookings with a refund paid in the period
+    refunded_paise: int  # refunds paid in the period
+
+
+def revenue_counts(session: Session, start: datetime, end: datetime) -> RevenueCounts:
+    entries = and_(LedgerEntry.created_at >= start, LedgerEntry.created_at < end)
+    ledger_row = session.execute(
+        select(
+            _total(LedgerEntry.entry_type.in_(("CAPTURE", "COMMISSION"))),
+            _total(LedgerEntry.account == ledger.PLATFORM_COMMISSION),
+            func.count(func.distinct(LedgerEntry.booking_id)).filter(
+                LedgerEntry.entry_type == "CAPTURE"
+            ),
+            _total(LedgerEntry.entry_type == "PENALTY"),
+            _total(LedgerEntry.account == ledger.PLATFORM_PENALTY),
+        ).where(entries)
+    ).one()
+    made = and_(Payment.created_at >= start, Payment.created_at < end)
+    failed = Payment.status == "FAILED"
+    settled = Payment.status.in_(("AUTHORIZED", *REFUNDABLE, "REFUNDED", "FAILED"))
+    payments_row = session.execute(
+        select(func.count().filter(settled), func.count().filter(failed)).where(
+            made, Payment.payment_type == "BOOKING"
+        )
+    ).one()
+    refunds_row = session.execute(
+        select(
+            func.count(func.distinct(Payment.booking_id)),
+            func.coalesce(func.sum(Payment.amount_paise), 0),
+        ).where(
+            Payment.payment_type == "REFUND",
+            Payment.status == "REFUNDED",
+            Payment.updated_at >= start,
+            Payment.updated_at < end,
+        )
+    ).one()
+    return RevenueCounts(
+        gmv_paise=int(ledger_row[0]),
+        commission_paise=int(ledger_row[1]),
+        captured_bookings=int(ledger_row[2]),
+        penalty_paise=int(ledger_row[3]),
+        platform_penalty_paise=int(ledger_row[4]),
+        payments_settled=int(payments_row[0]),
+        payments_failed=int(payments_row[1]),
+        refunds=int(refunds_row[0]),
+        refunded_paise=int(refunds_row[1]),
     )

@@ -27,8 +27,12 @@ from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.storage import LocalStorage
 from app.modules.access.gate_controller import NoopGateController
 from app.modules.access.router import router as access_router
+from app.modules.admin.router import router as admin_router
 from app.modules.availability.router import router as availability_router
 from app.modules.booking.router import router as booking_router
+from app.modules.dispute.router import router as dispute_router
+from app.modules.earnings.providers import make_payout_provider
+from app.modules.earnings.router import router as earnings_router
 from app.modules.geo.cache import GeoCache
 from app.modules.geo.geocoding import make_geocoder
 from app.modules.geo.router import router as geo_router
@@ -41,6 +45,8 @@ from app.modules.payment.dev_router import router as mock_gateway_router
 from app.modules.payment.providers import make_payment_provider
 from app.modules.payment.providers.mock import HttpWebhookSender
 from app.modules.payment.router import router as payment_router
+from app.modules.review.router import router as review_router
+from app.modules.risk.router import router as risk_router
 
 log = get_logger("app.main")
 
@@ -88,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.geocoder = make_geocoder(settings)
     app.state.payment_provider = make_payment_provider(settings)
+    app.state.payout_provider = make_payout_provider(settings)
     # The mock gateway posts its webhooks to the API over HTTP, as a provider would.
     app.state.webhook_sender = HttpWebhookSender(settings.internal_api_url)
     # Automated barriers are future work (spec 8.8): the controller does nothing.
@@ -113,6 +120,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(payment_router, tags=["payments"])
     api.include_router(access_router, tags=["access"])
     api.include_router(notification_router, tags=["notifications"])
+    api.include_router(review_router, tags=["reviews"])
+    api.include_router(dispute_router, tags=["disputes"])
+    api.include_router(earnings_router, tags=["earnings"])
+    api.include_router(risk_router, tags=["risk"])
+    api.include_router(admin_router, tags=["admin"])
     if settings.mock_gateway_enabled:  # development and tests only (spec 11.2)
         api.include_router(mock_gateway_router, tags=["development"])
     api.include_router(public_config_router)

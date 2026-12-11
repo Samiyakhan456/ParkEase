@@ -368,3 +368,126 @@
     position: static;
   }
 }
+
+/* ---------- Reviews (REV-F3) ---------- */
+.reviews__summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 320px);
+  align-items: center;
+  gap: var(--space-3) var(--space-6);
+  margin-bottom: var(--space-4);
+}
+
+.reviews__score {
+  display: grid;
+}
+
+.reviews__average {
+  color: var(--color-accent);
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.reviews__count {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.reviews__bars {
+  display: grid;
+  gap: 4px;
+}
+
+.reviews__bar {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.reviews__bar-label {
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.reviews__track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--color-accent-rgb) / 0.12);
+}
+
+.reviews__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+}
+
+.reviews__bar-count {
+  color: var(--color-text-muted);
+  text-align: right;
+}
+
+.reviews__empty,
+.reviews__problem {
+  color: var(--color-text-muted);
+}
+
+.reviews__list {
+  display: grid;
+}
+
+.review {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.review:first-child {
+  padding-top: 0;
+}
+
+.review:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: var(--focus-offset);
+}
+
+.review__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.review__stars {
+  color: var(--color-accent);
+  letter-spacing: 0.08em;
+}
+
+.review__author {
+  font-weight: 600;
+}
+
+.review__date {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.review__comment {
+  max-width: 65ch;
+  margin-top: var(--space-1);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.reviews__more {
+  margin-top: var(--space-4);
+}
+
+@media (max-width: 599px) {
+  .reviews__summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

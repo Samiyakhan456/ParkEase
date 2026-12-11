@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, text, update
+from sqlalchemy import ColumnElement, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -32,6 +32,7 @@ from app.modules.identity.passwords import hash_password, needs_rehash, verify_p
 from app.modules.identity.schemas import (
     E164,
     PASSWORD_MIN_LENGTH,
+    AdminUserPage,
     AdminUserResponse,
     RegisterRequest,
     UpdateMeRequest,
@@ -611,6 +612,44 @@ def deactivate_me(
     )
     outbox.publish(session, USER_DEACTIVATED, {"user_id": str(user.id)})
     session.commit()
+
+
+# ---------- ADMIN-F1 user lookup ----------
+
+
+def list_users(
+    session: Session,
+    status: str | None,
+    role: str | None,
+    query: str | None,
+    limit: int,
+    offset: int,
+) -> AdminUserPage:
+    """Users by status and role; `query` matches part of the name, email or phone (case
+    ignored). Newest first."""
+    conditions: list[ColumnElement[bool]] = []
+    if status is not None:
+        conditions.append(User.status == status)
+    if role is not None:
+        conditions.append(
+            User.id.in_(select(UserRole.user_id).where(UserRole.role == role).scalar_subquery())
+        )
+    if query:
+        pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        conditions.append(
+            or_(User.name.ilike(pattern), User.email.ilike(pattern), User.phone.ilike(pattern))
+        )
+    total = session.scalar(select(func.count()).select_from(User).where(*conditions)) or 0
+    users = session.execute(
+        select(User)
+        .where(*conditions)
+        .order_by(User.created_at.desc(), User.id)
+        .limit(limit)
+        .offset(offset)
+    ).scalars()
+    return AdminUserPage(
+        items=[_admin_response(user) for user in users], limit=limit, offset=offset, total=total
+    )
 
 
 # ---------- AUTH-F8 suspension by an admin (AUTH-R4: audited) ----------

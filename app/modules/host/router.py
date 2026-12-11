@@ -28,6 +28,7 @@ from app.modules.host.schemas import (
     AdminHostPage,
     AdminHostResponse,
     DocumentType,
+    HostCommissionRequest,
     HostDocumentResponse,
     HostResponse,
     HostReviewRequest,
@@ -214,3 +215,21 @@ def suspend_host(
     meta: MetaDep,
 ) -> AdminHostResponse:
     return service.suspend_host(session, admin, host_id, data.reason, cipher, meta)
+
+
+@router.put(
+    "/admin/hosts/{host_id}/commission",
+    response_model=AdminHostResponse,
+    summary="Set the host's own commission rate, or null for the platform default (EARN-R2)",
+)
+def set_commission(
+    host_id: uuid.UUID,
+    data: HostCommissionRequest,
+    admin: AdminDep,
+    session: SessionDep,
+    cipher: FieldCipherDep,
+    meta: MetaDep,
+) -> AdminHostResponse:
+    return service.set_commission(
+        session, admin, host_id, data.commission_bps, data.reason, cipher, meta
+    )

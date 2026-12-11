@@ -68,8 +68,8 @@ def test_bookings_reach_the_access_payment_and_notification_modules_QR_F1() -> N
     registry = build_registry(qr_active_kid="k7")
     # The pass is issued; the driver and the host are told.
     assert len(registry.handlers_for("booking.confirmed")) == 2
-    # Refund, pass revoked; the driver and the host are told.
-    assert len(registry.handlers_for("booking.cancelled")) == 3
+    # Refund, pass revoked; the driver and the host are told; the risk rules count it (D71).
+    assert len(registry.handlers_for("booking.cancelled")) == 4
     # Earnings released and any late fee opened; the driver is told.
     assert len(registry.handlers_for("booking.completed")) == 2
     for topic in (
@@ -82,8 +82,29 @@ def test_bookings_reach_the_access_payment_and_notification_modules_QR_F1() -> N
         "host.verified",
         "host.rejected",
         "listing.moderated",
+        "dispute.opened",
+        "dispute.resolved",
+        "payout.completed",
     ):
         assert registry.handlers_for(topic), topic  # NOTIF-R1: notifications come from events
+    # A settled dispute pays its refund and releases the held earnings (D67).
+    assert len(registry.handlers_for("dispute.resolved")) == 2
+
+
+def test_risk_rules_hear_their_events_RISK_F1() -> None:
+    registry = build_registry()
+    for topic in (
+        "booking.created",
+        "booking.cancelled",
+        "payment.failed",
+        "access.denied",
+        "listing.created",
+        "listing.updated",
+        "listing.moderated",
+        "identity.refresh_token_reused",
+    ):
+        modules = {handler.__module__ for handler in registry.handlers_for(topic)}
+        assert "app.modules.risk.handlers" in modules, topic
 
 
 def test_the_worker_schedules_reservation_expiry_BOOK_F10() -> None:
@@ -106,8 +127,14 @@ def test_the_worker_schedules_reservation_expiry_BOOK_F10() -> None:
         ("notification.send", 3),  # NOTIF-R1
         ("notification.starting_soon", 50),  # spec 8.13
         ("notification.overstays", 50),  # spec 8.13
+        ("notification.weekly_digest", 50),  # spec 8.13, once a week (DECISIONS D70)
+        ("earnings.weekly_payouts", 50),  # spec 8.12, once a week (DECISIONS D68)
+        ("earnings.send_payouts", 50),  # spec 8.12
+        ("risk.purge_signals", 900),  # DECISIONS D71
         ("idempotency.purge_expired", 900),  # spec 13, DECISIONS D38
     ]
+    weekly_jobs = {job.name for job in jobs if job.period is not None}
+    assert weekly_jobs == {"notification.weekly_digest", "earnings.weekly_payouts"}
 
 
 def test_periodic_jobs_run_on_their_interval_and_survive_errors(

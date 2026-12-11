@@ -126,7 +126,11 @@ def test_parallel_bookings_fill_exactly_the_capacity_AVAIL_R3_BOOK_R5(
     rows = holding(session_factory, spot)
     assert [row.slot_index for row in rows] == winners
     with session_factory() as session:
-        conflicts = session.scalar(select(func.count()).select_from(AnalyticsEvent))
+        conflicts = session.scalar(
+            select(func.count())
+            .select_from(AnalyticsEvent)
+            .where(AnalyticsEvent.event_type == "BOOKING_CONFLICT")
+        )
     assert conflicts == PARALLEL - capacity
     print(
         f"\n{PARALLEL} parallel bookings, capacity {capacity}: {capacity} created, "

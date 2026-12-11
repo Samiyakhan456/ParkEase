@@ -120,3 +120,38 @@ class MockGatewayDelivery(BaseModel):
 class MockGatewayResponse(BaseModel):
     outcome: MockOutcome
     deliveries: list[MockGatewayDelivery]
+
+
+class AdminPayment(PaymentResponse):
+    user_id: uuid.UUID
+    provider_transaction_id: str | None
+
+
+class AdminPaymentPage(BaseModel):
+    items: list[AdminPayment]
+    limit: int
+    offset: int
+    total: int
+
+
+class PaymentEventView(BaseModel):
+    event_type: str
+    from_status: str | None
+    to_status: str | None
+    anomaly: str | None
+    at: datetime
+
+
+class LedgerEntryView(BaseModel):
+    account: str
+    entry_type: str
+    amount_paise: int
+    ref: str | None
+    at: datetime
+
+
+class AdminPaymentDetail(AdminPayment):
+    """ADMIN-F5: a payment, its history and its ledger entries."""
+
+    events: list[PaymentEventView]
+    ledger: list[LedgerEntryView]

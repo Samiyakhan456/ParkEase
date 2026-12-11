@@ -288,6 +288,7 @@ export function initBookingPanel(listing) {
       const created = await apiAuthed('POST', '/bookings', {
         body,
         headers: { 'Idempotency-Key': attempt.key },
+        searchSession: true, // links the booking to this tab's searches (spec 20.3)
       });
       window.location.assign(`/checkout.html?booking=${encodeURIComponent(created.id)}`);
       return;

@@ -596,3 +596,31 @@ button.pill-button {
   line-height: 16px;
   text-align: center;
 }
+
+/* A multi-line text field. */
+.textarea {
+  min-height: 112px;
+  padding: 10px var(--space-3);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.field__optional {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+/* Status chips (bookings, payouts) carry their words; colour only adds to them. */
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}

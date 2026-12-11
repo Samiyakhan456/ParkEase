@@ -7,9 +7,9 @@ The refresh token travels only in an HttpOnly, SameSite=Lax cookie scoped to /ap
 
 import contextlib
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Query, Request, Response, status
 
 from app.core import clock
 from app.core.config import Settings
@@ -28,6 +28,7 @@ from app.core.rate_limit import Rule
 from app.modules.identity import service
 from app.modules.identity.schemas import (
     AcceptedResponse,
+    AdminUserPage,
     AdminUserResponse,
     DeactivateRequest,
     ForgotPasswordRequest,
@@ -319,6 +320,25 @@ def deactivate_me(
 
 
 # ---------- /admin/users ----------
+
+
+@router.get(
+    "/admin/users",
+    response_model=AdminUserPage,
+    summary="Users by status, role or part of their name, email or phone (ADMIN-F1)",
+)
+def list_users(
+    _: AdminDep,
+    session: SessionDep,
+    state: Annotated[
+        Literal["ACTIVE", "SUSPENDED", "DEACTIVATED"] | None, Query(alias="status")
+    ] = None,
+    role: Literal["DRIVER", "HOST", "ADMIN"] | None = None,
+    q: Annotated[str | None, Query(min_length=2, max_length=100)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> AdminUserPage:
+    return service.list_users(session, state, role, q, limit, offset)
 
 
 @router.post(

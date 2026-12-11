@@ -78,6 +78,21 @@
               Open in OpenStreetMap<span class="visually-hidden"> (opens in a new tab)</span>
             </a>
           </section>
+
+          <section class="listing__section reviews" id="reviews" aria-labelledby="reviews-title" aria-busy="true" data-reviews>
+            <h2 class="listing__section-title" id="reviews-title">Reviews</h2>
+            <div class="reviews__summary" data-reviews-summary hidden>
+              <p class="reviews__score">
+                <span class="reviews__average" data-reviews-average></span>
+                <span class="reviews__count" data-reviews-count></span>
+              </p>
+              <ul class="reviews__bars" role="list" aria-label="Reviews by stars" data-reviews-bars></ul>
+            </div>
+            <p class="reviews__empty" data-reviews-empty hidden>No reviews yet. Drivers who park here can rate their stay afterwards.</p>
+            <p class="reviews__problem" data-reviews-problem hidden>Reviews could not be loaded just now.</p>
+            <ul class="reviews__list" role="list" data-reviews-list></ul>
+            <button class="button button--secondary reviews__more" type="button" data-reviews-more hidden>Show more reviews</button>
+          </section>
         </div>
 
         <aside class="booking-panel" aria-labelledby="booking-title">

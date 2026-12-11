@@ -15,6 +15,8 @@ from app.core.rate_limit import Rule
 from app.modules.payment import service
 from app.modules.payment.providers.base import PaymentProvider
 from app.modules.payment.schemas import (
+    AdminPaymentDetail,
+    AdminPaymentPage,
     AdminRefundRequest,
     CreateIntentRequest,
     PaymentIntentResponse,
@@ -146,6 +148,38 @@ def admin_refund(
     )
     headers = {"Idempotent-Replayed": "true"} if result.replayed else None
     return JSONResponse(result.body, status_code=result.status_code, headers=headers)
+
+
+# ---------- admin lookup (ADMIN-F5) ----------
+
+
+@router.get(
+    "/admin/payments",
+    response_model=AdminPaymentPage,
+    summary="Payments, refunds and late fees, newest first (admin)",
+)
+def admin_payments(
+    _: AdminDep,
+    session: SessionDep,
+    booking_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None,
+    payment_type: PaymentType | None = None,
+    status_filter: Annotated[PaymentStatus | None, Query(alias="status")] = None,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> AdminPaymentPage:
+    return service.admin_list_payments(
+        session, booking_id, user_id, status_filter, payment_type, limit, offset
+    )
+
+
+@router.get(
+    "/admin/payments/{payment_id}",
+    response_model=AdminPaymentDetail,
+    summary="One payment with its history and ledger entries (admin)",
+)
+def admin_payment(payment_id: uuid.UUID, _: AdminDep, session: SessionDep) -> AdminPaymentDetail:
+    return service.admin_get_payment(session, payment_id)
 
 
 # ---------- late fees (spec 11.5) ----------

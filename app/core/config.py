@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     payment_policy: Literal["capture_on_success", "authorize_then_capture"] = "capture_on_success"
     mock_webhook_secret: str = ""
     mock_penalty_fail: bool = False  # the mock refuses saved-method charges (penalties, Gate 7)
+    mock_payout_fail: bool = False  # the mock payout provider refuses transfers (Gate 8)
     # Where the API reaches itself: the mock gateway posts its signed webhooks here.
     internal_api_url: str = "http://127.0.0.1:8000"
 

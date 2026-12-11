@@ -108,6 +108,13 @@ class AdminUserResponse(UserResponse):
     suspended_reason: str | None
 
 
+class AdminUserPage(BaseModel):
+    items: list[AdminUserResponse]
+    limit: int
+    offset: int
+    total: int
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"  # noqa: S105 - not a secret

@@ -824,6 +824,170 @@ Gate 7 browser check: after opening a notification and pressing Back, the browse
 list from its cached answer and showed the notification as unread. The answers are personal or
 change by the second, so storing them gains nothing. Pages and static files are unchanged.
 
+### D66. Reviews (spec 8.11, REV-F1 to F5, REV-R1 to R4; Gate 8a)
+- **Who and when:** the driver of a `COMPLETED` booking reviews it once (`POST
+  /bookings/{id}/review`, rating 1 to 5, comment up to 1000 characters, blank stored as none).
+  Another user's booking answers `404`; a booking not completed `409 INVALID_TRANSITION`; a
+  second review `409 ALREADY_REVIEWED` (the unique `booking_id`, inserted with `ON CONFLICT DO
+  NOTHING`, so two tabs at once make one). The spec sets no deadline, so there is none.
+- **Ratings (REV-R4):** every new, hidden or restored review recomputes the listing's
+  `rating_avg` (2 decimals) and `rating_count` from its visible reviews in the same
+  transaction, with the listing row locked first so reviews arriving together are all
+  counted. A host's rating (REV-F4) is the average over all their listings' visible reviews,
+  so it is weighted by review count.
+- **What others see:** `GET /listings/{id}/reviews` gives visible reviews newest first with
+  the reviewer's **first name only**, the average, the count and how many gave 1 to 5 stars.
+- **Reports and moderation (REV-F5, R4):** a signed-in user reports a review with a reason
+  (reporting again returns the same report); admins list open reports (`GET
+  /admin/review-reports`) and hide or restore a review with a reason, audited
+  (`review.hide`, `review.restore`), which settles its open reports. The report button is
+  API only for now; the admin screens are Gate 9.
+- **Rate limits:** 20 reviews and 20 reports an hour per user; 120 review reads a minute per
+  IP address.
+
+### D67. Disputes (spec 8.15, ADMIN-F7; Gate 8a)
+- **Opening:** the booking's driver or its listing's host (`opened_as` DRIVER or HOST);
+  anyone else gets `404`. Only a booking that was paid for (`CONFIRMED`, `CHECKED_IN`,
+  `COMPLETED`, `CANCELLED`) and only until **7 days after its end** (the spec gives no window);
+  otherwise `409 INVALID_TRANSITION` (with `reason: window_closed` for the window). One active
+  dispute (`OPEN` or `UNDER_REVIEW`) per booking, by a partial unique index; a second answers
+  `409 DISPUTE_ALREADY_OPEN`. After one is settled, another may be opened within the window.
+  10 a day per user.
+- **Settling:** admins list the queue oldest first (`GET /admin/disputes?status=`), read one,
+  and `PATCH` it to `UNDER_REVIEW`, `RESOLVED` or `REJECTED`; settling needs a resolution text
+  that both sides read. `RESOLVED` may carry `refund_paise` (at most the booking's amount).
+  Each change is audited (`dispute.<status>`, before and after).
+- **Money (EARN-R1, R4):** while a dispute is active the booking's earnings are not released
+  to `HOST_AVAILABLE` (the release on completion is skipped and logged
+  `payment.earnings_held`) and the booking is left out of payouts. `dispute.resolved` makes the
+  Payment module pay the refund once (key `refund:dispute:{id}`, capped at what is left to
+  refund, reason `dispute_resolved`) and then release what is left if the booking is
+  completed. A refund after a payout comes out of `HOST_AVAILABLE` and is netted from the
+  next payout (D68).
+- **Notices:** `dispute_opened` in-app to both sides; `dispute_resolved` (with the answer and
+  any refund) is a key type, so it also goes by email or SMS (D61).
+
+### D68. Earnings and payouts (spec 8.12, EARN-F1 to F8, EARN-R1 to R4; Gate 8a)
+- **The host's view:** `GET /hosts/me/earnings?from&to` (default the last 30 days, at most
+  366) gives the period's figures (gross, commission after refunds, refunds, late-fee share,
+  net), balances now (pending, held by a dispute, available, paid, and the payout minimum) and
+  the period per booking with where its money is (`PENDING`, `HELD`, `AVAILABLE`, `PAID`,
+  `NONE`). Amounts count on the day the ledger entry was made. `GET /hosts/me/payouts` lists
+  payouts with their items. Non-hosts get `403`.
+- **When:** every Monday from 10:00 India time (worker job `earnings.weekly_payouts`, once a
+  week, D69), and whenever an admin calls `POST /admin/payouts/process` (Idempotency-Key
+  required, audited `payout.process`). A host is paid when their eligible available money
+  reaches `min_payout_paise` (default ₹100, `platform_config`).
+- **What is paid (EARN-R1):** money in `HOST_AVAILABLE` from completed bookings with no
+  active dispute, plus the host's late-fee shares. A refund that took `HOST_AVAILABLE` below
+  zero after a payout is netted (EARN-R4). A **suspended host's money waits** (not in the spec:
+  paying a host under investigation would be hard to undo).
+- **How:** one payout in flight per host (partial unique index). Claim under a per-host
+  advisory lock: a `PENDING` payout with one `payout_items` row per booking (amount, and the
+  gross, commission, refunds and late-fee share since the last completed payout of that
+  booking), committed. Then the transfer is asked of the `PayoutProvider` with no transaction
+  open (key `payout:{id}`, so a retry never pays twice), and the answer is applied in a new
+  transaction under the same lock: `COMPLETED` with ledger entries `HOST_AVAILABLE` to
+  `HOST_PAID`, `payout.completed` and a `payout_processed` notice (key type), or `FAILED` with
+  the provider's reason; the money then stays available for the next run. A payout whose
+  worker died is sent again after a 10-minute lease (job `earnings.send_payouts`, every
+  minute). `parkease_payouts_total` counts outcomes. Development uses `MockPayoutProvider`
+  (`MOCK_PAYOUT_FAIL=true` makes it refuse).
+- **Auditable (EARN-R3):** every payout is ledger entries plus `payout_items`; admins list
+  payouts (`GET /admin/payouts?status=&host_id=`).
+- **Commission (EARN-R2):** the platform default is `commission_bps_default` (D72); a host's
+  own rate is set with `PUT /admin/hosts/{id}/commission {"commission_bps": n | null,
+  "reason"}` (0 to 10,000; null for the default), audited `host.commission_set` with the
+  reason. The spec names the column but no endpoint. Only bookings made afterwards use it:
+  each booking keeps its rate in the pricing snapshot.
+
+### D69. Weekly jobs run once a week
+`app/core/jobs.py` gains `weekly(weekday, hour, timezone)`: from that hour on the given day it
+names the week (`2026-W51`), otherwise nothing. A job with a period claims `(job, period)` in
+the new `job_runs` table inside its own transaction, so however many workers run, each week
+runs once; a run that fails before committing is tried again on the next tick.
+
+### D70. The host's weekly digest (spec 8.13; deferred from Gate 7)
+Mondays from 09:00 India time, each host with listings gets `host_weekly_digest` about the
+week before: paid bookings, earnings (net), and their rating with its change and the number of
+new reviews. A week with no bookings, no earnings and no new reviews sends nothing. It goes
+**by email only**, never SMS (too long for a text), once per host and week (dedupe subject
+`{host}:{year}-W{week}`).
+
+### D71. Risk rules (spec 8.14, RISK-F1 to F4, RISK-R1, R2; Gate 8a)
+- **From events (RISK-F1):** `risk/handlers.py` reacts to `booking.created`,
+  `booking.cancelled`, `payment.failed`, `access.denied`, listing events (created; changed only
+  when the title or location changed; rejected) and `identity.refresh_token_reused`. Each event
+  is first stored as a `risk_signals` row (unique per event and subject, so a replayed event
+  counts once); rules count signals in their window. Signals older than 2 days are deleted by
+  the worker (`risk.purge_signals`).
+- **Rules** (thresholds in `platform_config.risk_rules`, defaults below; pure functions in
+  `risk/rules.py` with a unit test each):
+  `RISK_FAILED_QR_SCANS` 5 refused scans of one pass, or at one scanner, in 10 minutes;
+  `RISK_DUPLICATE_BOOKING` 3 bookings of one listing for overlapping times in 10 minutes;
+  `RISK_SUSPICIOUS_BOOKING_PATTERN` more than 10 bookings in an hour, or 5 bookings of at most
+  60 minutes cancelled by the driver in 24 hours; `RISK_PAYMENT_FAILURES` 3 failed payments in
+  30 minutes; `RISK_QR_REPLAY` a pass shown again after use or revocation (a pass that entered
+  and is shown at any gate is refused `ALREADY_CHECKED_IN`, which covers the spec's "two gates
+  within 5 minutes"); `RISK_CANCELLATION_PATTERN` more than half of the last 10 paid bookings
+  cancelled, once there are 5; `RISK_HOST_LISTING_ABUSE` more than 5 listings in a day,
+  another host's older listing within 10 m or with the same title, or 3 rejected listings.
+- **Added:** `RISK_REFRESH_TOKEN_REUSE` (score 90), the hook D11 promised. A bad webhook
+  signature has no user to flag; it stays a Prometheus counter.
+- **Flags (RISK-F2, R2):** one open flag per rule and subject (partial unique index); a new hit
+  adds to `hits` and keeps the highest score. After a flag is reviewed its window starts again,
+  so old signals do not raise it at once.
+- **Never automatic (RISK-R1):** rules only flag. Admins list flags (`GET
+  /admin/risk/flags?status=&rule=`, highest score first) and review them (`dismiss`,
+  `confirm`, `suspend_subject`) with a note, audited `risk.<action>`. Suspending a user or a
+  host goes through the Identity or Host module (audited there too); a booking flag suspends
+  its driver; a scanner flag cannot suspend anyone (`409`).
+
+### D72. Administration API (spec 8.15; owner's choice "Driver + host now, admin in G9")
+- **No admin pages yet:** admins use the API until the admin console in Gate 9.
+- **Lookups stay with their module:** `GET /admin/users?status&role&q` (Identity; `q` matches
+  part of the name, email or phone, wildcards taken literally), `GET /admin/bookings?status&
+  user_id&listing_id&from&to` and `GET /admin/bookings/{id}` with its status history
+  (Booking), `GET /admin/payments?booking_id&user_id&payment_type&status` and `GET
+  /admin/payments/{id}` with its webhook history and ledger entries (Payment). The new
+  `admin` module owns no table: it serves the audit log, configuration and metrics.
+- **Audit log (ADMIN-F11):** `GET /admin/audit-logs?action&entity_type&entity_id&actor_id&
+  from&to`, newest first; an `action` ending in `.` matches every action starting with it.
+- **Configuration (ADMIN-F10):** `GET /admin/config` shows every spec 7.3 key with the value
+  in force, its default and who set it. `PUT /admin/config {"values": {key: value}}` checks
+  each value on its own, writes nothing if any is wrong (`422` with the fields or unknown
+  keys), replaces a nested setting whole (missing fields from the defaults), and `null` sets a
+  key back to its default. One audit row per key that changed (`config.update`, value before
+  and after). Policies are read per operation and not cached, so a change applies to the next
+  booking at once; existing bookings keep their snapshot.
+
+### D73. Metrics summary (spec 20.3)
+- `GET /admin/metrics/summary?from&to`: the period `[from, to)`, by default the last 30 days,
+  at most 366. Counts and rates (`count`, `of`, `rate` to 4 decimals, null when `of` is 0).
+- **Definitions:** active listings, verified hosts and average capacity are **now**. Listing
+  activation: listings created in the period that are live now ÷ listings created in it.
+  Booking attempts: bookings made plus requests that found no space (`BOOKING_CONFLICT`);
+  conversion: bookings made in the period that were ever confirmed ÷ attempts. Repeat
+  booking: drivers with 2 or more of those confirmed bookings ÷ drivers with 1 or more.
+  GMV: booking payments captured in the period (ledger `CAPTURE` + `COMMISSION`); commission
+  after refunds; average booking value: GMV ÷ bookings captured; revenue per listing: GMV ÷
+  active listings. Penalty revenue: late fees collected (all shares) and the platform's
+  share. QR scans: granted ÷ all `ENTRY`/`EXIT` scans (a repeated request is not counted);
+  failed access attempts: the refused ones. Payment failure: failed ÷ settled booking
+  payments made in the period. Refund rate: bookings with a refund paid in the period ÷
+  bookings captured. Dispute rate: disputes opened ÷ bookings confirmed. Fraud attempts: risk
+  flags raised, by rule.
+- **Search to booking:** a new booking records a `BOOKING_CREATED` analytics row with the
+  browser tab's `X-Search-Session` (the booking panel now sends it; an unusable value is
+  stored as null, as in D27). The metric is the median, over search sessions that booked in
+  the period, of the time from the session's first search to its first booking.
+
+### D74. Questions left for the owner (Gate 8a)
+- A **cancelled** booking's kept share (the part not refunded) stays in `HOST_PENDING`: EARN-R1
+  pays only completed bookings, so it is never paid out.
+- A **no-show** booking (paid, never entered) stays `CONFIRMED`, so its earnings are never
+  released either. Both need a rule from the owner (for example: release after the end time).
+
 ## Frontend (decided with the owner)
 
 ### F1. Visual design departs from spec 15.2/15.3
@@ -941,3 +1105,23 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
 - Waiving and retrying fees have no screen: they are admin API calls until the admin pages in
   Gate 8.
 
+
+### F7. Ratings, problem reports and host earnings on screen (owner's choice at Gate 8: "Driver + host now, admin in G9")
+- **My bookings:** a completed stay offers "Rate your stay" until it is rated, then shows "You
+  rated this stay N out of 5". A paid booking offers "Report a problem" until 7 days after it
+  ends while no report is active; the card then shows where the report stands (reported, being
+  looked into, resolved with the answer and any refund, or closed). Both open a form in a
+  dialog: five star radio buttons and an optional comment, or the problem in at least 10
+  characters. A click outside does not close the forms, so typed text is not lost; Escape and
+  Cancel do. After sending, the card is drawn again and its new note takes the focus.
+- **Listing page:** under the map, the rating, how many reviews gave each number of stars
+  (bars), and the reviews newest first, five at a time, with the reviewer's first name. Stars
+  use the accent blue of the theme rather than a new gold colour.
+- **Host earnings (`host/earnings.html`):** balances as tiles (ready for payout with how much
+  is left to the minimum, waiting for stays to end, on hold only when something is held, paid
+  out), the period's figures (7 days, 30 days, 90 days or 12 months), earnings by booking (a
+  table on wide screens, one card per booking under 760 px) and payouts. A signed-in user who
+  is not a host is told the page is for hosts. The page is reached from the "payout
+  processed" notice; the host dashboard that will link to it is Gate 9 (the header's "Host a
+  space" already points there).
+- The status chip style moved from `bookings.css` to `app.css`, since payouts use it too.

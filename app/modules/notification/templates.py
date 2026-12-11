@@ -9,6 +9,7 @@ choice for Gate 7 (DECISIONS D61). Everything else is in-app only.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -16,6 +17,8 @@ from app.core.platform_config import BOOKING_TIMEZONE
 
 INDIA = ZoneInfo(BOOKING_TIMEZONE)
 BOOKINGS_PAGE = "/bookings.html"
+HOST_EARNINGS_PAGE = "/host/earnings.html"
+ONE_PLACE = Decimal("0.1")
 
 
 @dataclass(frozen=True)
@@ -211,6 +214,93 @@ def _listing_moderated(p: dict[str, Any]) -> Rendered:
     return Rendered("Listing review", f"{_place(p)} {text}.", None)
 
 
+def _for(p: dict[str, Any]) -> str | None:
+    """Driver notices open My bookings; hosts have no page for them yet."""
+    return BOOKINGS_PAGE if p.get("to") == "driver" else None
+
+
+def _dispute_opened(p: dict[str, Any]) -> Rendered:
+    about = f"{_place(p)}, {when(p['start'])}"
+    if p.get("side") == "own":
+        return Rendered(
+            "Dispute received",
+            f"We received your dispute about {about}. Our team will look at it and reply here.",
+            _for(p),
+        )
+    if p.get("to") == "host":
+        return Rendered(
+            "A booking was disputed",
+            f"A driver disputed their booking at {about}. Your earnings for it are held until "
+            "our team settles it.",
+            None,
+        )
+    return Rendered(
+        "A booking was disputed",
+        f"The host disputed your booking at {about}. Our team will look at it and reply here.",
+        _for(p),
+    )
+
+
+def _dispute_resolved(p: dict[str, Any]) -> Rendered:
+    about = f"{_place(p)}, {when(p['start'])}"
+    answer = f" {p['resolution']}" if p.get("resolution") else ""
+    if p.get("outcome") == "REJECTED":
+        return Rendered(
+            "Dispute closed",
+            f"Our team closed the dispute about {about} without changes.{answer}",
+            _for(p),
+        )
+    refund = int(p.get("refund_paise") or 0)
+    money = ""
+    if refund:
+        money = (
+            f" You will get a refund of {rupees(refund)}."
+            if p.get("to") == "driver"
+            else f" {rupees(refund)} is refunded to the driver."
+        )
+    return Rendered(
+        "Dispute resolved",
+        f"Our team resolved the dispute about {about}.{answer}{money}",
+        _for(p),
+    )
+
+
+def _payout_processed(p: dict[str, Any]) -> Rendered:
+    count = int(p.get("bookings") or 0)
+    plural = "" if count == 1 else "s"
+    return Rendered(
+        "Payout sent",
+        f"{rupees(int(p['net_paise']))} for {count} booking{plural} is on its way to your "
+        "bank account.",
+        HOST_EARNINGS_PAGE,
+    )
+
+
+def _rating_text(p: dict[str, Any]) -> str:
+    if p.get("rating") is None:
+        return ""
+    now = Decimal(str(p["rating"]))
+    text = f" Your rating is {now:.1f}"
+    before = p.get("rating_before")
+    if before is not None and Decimal(str(before)).quantize(ONE_PLACE) != now.quantize(ONE_PLACE):
+        direction = "up" if now > Decimal(str(before)) else "down"
+        text += f", {direction} from {Decimal(str(before)):.1f}"
+    reviews = int(p.get("new_reviews") or 0)
+    if reviews:
+        text += f" ({reviews} new review{'' if reviews == 1 else 's'})"
+    return text + "."
+
+
+def _host_weekly_digest(p: dict[str, Any]) -> Rendered:
+    bookings = int(p.get("bookings") or 0)
+    return Rendered(
+        "Your week on ParkEase",
+        f"Last 7 days: {bookings} new booking{'' if bookings == 1 else 's'}, "
+        f"{rupees(int(p.get('net_paise') or 0))} earned.{_rating_text(p)}",
+        HOST_EARNINGS_PAGE,
+    )
+
+
 RENDERERS: dict[str, Callable[[dict[str, Any]], Rendered]] = {
     "booking_confirmed": _booking_confirmed,
     "booking_cancelled": _booking_cancelled,
@@ -227,6 +317,10 @@ RENDERERS: dict[str, Callable[[dict[str, Any]], Rendered]] = {
     "host_booking_cancelled": _host_booking_cancelled,
     "host_verification": _host_verification,
     "listing_moderated": _listing_moderated,
+    "dispute_opened": _dispute_opened,
+    "dispute_resolved": _dispute_resolved,
+    "payout_processed": _payout_processed,
+    "host_weekly_digest": _host_weekly_digest,
 }
 
 # Also sent by email or SMS (DECISIONS D61).
@@ -241,8 +335,13 @@ KEY_TYPES = frozenset(
         "host_new_booking",
         "host_booking_cancelled",
         "host_verification",
+        "dispute_resolved",
+        "payout_processed",
+        "host_weekly_digest",
     }
 )
+# Of those, sent by email but never by SMS: a weekly summary is too chatty for a text.
+EMAIL_ONLY_TYPES = frozenset({"host_weekly_digest"})
 
 
 def render(notification_type: str, payload: dict[str, Any]) -> Rendered:

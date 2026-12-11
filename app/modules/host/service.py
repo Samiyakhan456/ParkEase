@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import audit, clock, outbox
@@ -57,6 +57,7 @@ HOST_REVIEW_STARTED = "host.review_started"
 HOST_VERIFIED = "host.verified"
 HOST_REJECTED = "host.rejected"
 HOST_SUSPENDED = "host.suspended"
+HOST_COMMISSION_SET = "host.commission_set"
 
 ReviewAction = Literal["start_review", "verify", "reject"]
 
@@ -622,6 +623,39 @@ def suspend_host(
     return _admin_response(host, cipher, _contact(session, host.user_id))
 
 
+def set_commission(
+    session: Session,
+    admin: Principal,
+    host_id: uuid.UUID,
+    commission_bps: int | None,
+    reason: str,
+    cipher: FieldCipher,
+    meta: RequestMeta,
+) -> AdminHostResponse:
+    """EARN-R2: the host's own commission rate (None: the platform default). Only bookings made
+    afterwards use it; each booking keeps the rate in its pricing snapshot. Audited with the
+    reason; setting the rate it already has changes nothing and writes no audit row."""
+    host = _get_host(session, host_id, lock=True)
+    _not_own_profile(admin, host)
+    if host.commission_bps != commission_bps:
+        before = {"commission_bps": host.commission_bps}
+        host.commission_bps = commission_bps
+        audit.record(
+            session,
+            action=HOST_COMMISSION_SET,
+            entity_type="host",
+            entity_id=host.id,
+            actor_id=admin.user_id,
+            actor_role=admin.role_for(Capability.ADMINISTER),
+            meta=meta,
+            before=before,
+            after={"commission_bps": commission_bps, "reason": reason},
+        )
+        log.info(HOST_COMMISSION_SET, host_id=str(host.id), admin_id=str(admin.user_id))
+    session.commit()
+    return _admin_response(host, cipher, _contact(session, host.user_id))
+
+
 # ---------- for other modules ----------
 
 
@@ -668,3 +702,13 @@ def host_ids_hiding_listings(session: Session) -> set[uuid.UUID]:
         )
     ).scalars()
     return set(rows)
+
+
+def count_verified(session: Session) -> int:
+    """Hosts verified now (spec 20.3 supply)."""
+    return int(
+        session.scalar(
+            select(func.count()).select_from(Host).where(Host.verification_status == "VERIFIED")
+        )
+        or 0
+    )

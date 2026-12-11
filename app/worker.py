@@ -4,26 +4,33 @@ Runs the outbox dispatcher (spec 6.4): claims due events with SKIP LOCKED, so se
 can run side by side, and on SIGTERM/SIGINT finishes the event in flight before exiting
 (spec 16.2). Periodic jobs run between batches: reservation expiry (AVAIL-R4), refund
 payouts and payment reconciliation (spec 11.3/11.4), late-fee collection (spec 11.5),
-notification sending, the "starting soon" and overstay notices (spec 8.13), and the clean-up
-of expired idempotency keys (spec 13).
+notification sending, the "starting soon" and overstay notices and the weekly host digest
+(spec 8.13), the weekly host payouts and the sending of claimed ones (spec 8.12), and the
+clean-up of expired idempotency keys (spec 13) and of old risk signals (spec 8.14).
 """
 
 import signal
 import threading
+from collections.abc import Callable
 from functools import partial
 from types import FrameType
+
+from sqlalchemy.orm import Session
 
 from app.core import idempotency
 from app.core.config import Settings, get_settings
 from app.core.db import make_engine, make_session_factory
-from app.core.jobs import PeriodicJob
+from app.core.jobs import PeriodicJob, weekly
 from app.core.logging import configure_logging, get_logger
 from app.core.messaging import Messenger, make_messenger
 from app.core.outbox import HandlerRegistry, OutboxDispatcher
+from app.core.platform_config import BOOKING_TIMEZONE
 from app.core.redis import make_redis
 from app.modules.access import handlers as access_handlers
 from app.modules.booking import handlers as booking_handlers
 from app.modules.booking import service as booking_service
+from app.modules.earnings import service as earnings_service
+from app.modules.earnings.providers import PayoutProvider, make_payout_provider
 from app.modules.geo import handlers as geo_handlers
 from app.modules.geo.cache import GeoCache
 from app.modules.listing import handlers as listing_handlers
@@ -33,6 +40,8 @@ from app.modules.notification.channels import Channels, LogPushSender
 from app.modules.payment import handlers as payment_handlers
 from app.modules.payment import service as payment_service
 from app.modules.payment.providers import make_payment_provider
+from app.modules.risk import handlers as risk_handlers
+from app.modules.risk import service as risk_service
 
 log = get_logger("app.worker")
 
@@ -49,12 +58,38 @@ def build_registry(
     payment_handlers.register(registry)
     access_handlers.register(registry, qr_active_kid)
     notification_handlers.register(registry)
+    risk_handlers.register(registry)
     geo_handlers.register(registry, geo_cache or GeoCache(None, nearby_ttl_seconds=60))
     return registry
 
 
-def build_jobs(settings: Settings, messenger: Messenger | None = None) -> list[PeriodicJob]:
+# Weekly jobs, in India time (DECISIONS D68, D70).
+WEEKLY_PAYOUTS = weekly(0, 10, BOOKING_TIMEZONE)  # Mondays from 10:00
+WEEKLY_DIGEST = weekly(0, 9, BOOKING_TIMEZONE)  # Mondays from 09:00
+
+
+def _payouts(provider: PayoutProvider) -> Callable[[Session], int]:
+    def work(session: Session) -> int:
+        return earnings_service.process_payouts(session, provider).created
+
+    return work
+
+
+def _send_payouts(provider: PayoutProvider) -> Callable[[Session], int]:
+    def work(session: Session) -> int:
+        run = earnings_service.send_due(session, provider)
+        return run.completed + run.failed
+
+    return work
+
+
+def build_jobs(
+    settings: Settings,
+    messenger: Messenger | None = None,
+    payout_provider: PayoutProvider | None = None,
+) -> list[PeriodicJob]:
     provider = make_payment_provider(settings)
+    payouts = payout_provider or make_payout_provider(settings)
     channels = Channels(
         messenger=messenger or make_messenger(settings),
         push=LogPushSender(),
@@ -95,6 +130,28 @@ def build_jobs(settings: Settings, messenger: Messenger | None = None) -> list[P
             "notification.overstays",
             settings.schedule_interval_seconds,
             notification_service.overstays,
+        ),
+        PeriodicJob(
+            "notification.weekly_digest",
+            settings.schedule_interval_seconds,
+            notification_service.weekly_digest,
+            period=WEEKLY_DIGEST,
+        ),
+        PeriodicJob(
+            "earnings.weekly_payouts",
+            settings.schedule_interval_seconds,
+            _payouts(payouts),
+            period=WEEKLY_PAYOUTS,
+        ),
+        PeriodicJob(
+            "earnings.send_payouts",
+            settings.schedule_interval_seconds,
+            _send_payouts(payouts),
+        ),
+        PeriodicJob(
+            "risk.purge_signals",
+            settings.idempotency_purge_interval_seconds,
+            risk_service.purge_signals,
         ),
         PeriodicJob(
             "idempotency.purge_expired",

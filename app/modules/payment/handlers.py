@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.outbox import Event, HandlerRegistry
 from app.modules.booking import service as booking_service
+from app.modules.dispute import service as dispute_service
 from app.modules.payment import service
 
 
@@ -30,8 +31,19 @@ def _booking_completed(session: Session, event: Event) -> None:
     service.open_penalty(session, booking_id, int(event.payload.get("late_fee_paise", 0)))
 
 
+def _dispute_resolved(session: Session, event: Event) -> None:
+    """A settled dispute: pay the refund the admin granted, release what was held (8.15)."""
+    service.dispute_resolved(
+        session,
+        uuid.UUID(event.payload["booking_id"]),
+        uuid.UUID(event.payload["dispute_id"]),
+        int(event.payload.get("refund_paise", 0)),
+    )
+
+
 def register(registry: HandlerRegistry) -> None:
     registry.register(service.PAYMENT_CAPTURED, _settle)
     registry.register(service.PAYMENT_AUTHORIZED, _settle)
     registry.register(booking_service.BOOKING_CANCELLED, _booking_cancelled)
     registry.register(booking_service.BOOKING_COMPLETED, _booking_completed)
+    registry.register(dispute_service.DISPUTE_RESOLVED, _dispute_resolved)

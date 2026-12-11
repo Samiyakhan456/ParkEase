@@ -6,14 +6,16 @@ their spaces and get paid; overstays are charged automatically.
 
 **Discover → Book → Pay → Enter → Park → Exit → Settle.**
 
-Status: **Gate 7 of 9** (late fees charged after exit with retries and admin waive/retry,
-notifications in-app and by email or SMS, the scheduled jobs for "starting soon", overstay,
-fee retries and clean-up, a notification bell and page, and the fee on My bookings) on top of
-QR entry passes and the gate scanner (Gate 6), payments through a mock provider (Gate 5),
-bookings and availability (Gate 4), map search and seed data (Gate 3), hosts and listings
-(Gate 2), accounts and roles (Gate 1), the scaffold and the landing page. Reviews, earnings
-and payouts, risk, disputes and the admin pages come next (Gate 8). See `CLAUDE.md` for the
-gate checklist and `ParkEase_Technical_Specification.md` for the full specification.
+Status: **Gate 8a of 9** (reviews and ratings, disputes, host earnings and weekly payouts,
+the host's weekly digest, risk rules with an admin review queue, the admin API for users,
+bookings, payments, configuration, the audit log and the success metrics; on screen: rating a
+stay and reporting a problem on My bookings, reviews on the listing page, and the host's
+earnings page) on top of late fees and notifications (Gate 7), QR entry passes and the gate
+scanner (Gate 6), payments through a mock provider (Gate 5), bookings and availability (Gate
+4), map search and seed data (Gate 3), hosts and listings (Gate 2), accounts and roles (Gate
+1), the scaffold and the landing page. Redis features, observability and the load test come
+next (Gate 8b); the admin pages are Gate 9. See `CLAUDE.md` for the gate checklist and
+`ParkEase_Technical_Specification.md` for the full specification.
 
 ## Stack
 
@@ -132,6 +134,21 @@ make down        # stop (data volumes are kept)
 | `POST /admin/penalties/{id}/waive` | Cancel an owed late fee, with a reason (audited) |
 | `GET /notifications` | Your in-app notifications, newest first (`unread=true`, `limit`, `offset`), with the unread count |
 | `POST /notifications/{id}/read`, `POST /notifications/read-all` | Mark one or all as read |
+| `POST /bookings/{id}/review`, `GET /reviews/mine` | Rate a completed stay 1 to 5 with an optional comment, once; your reviews |
+| `GET /listings/{id}/reviews`, `GET /hosts/{id}/ratings` | A listing's reviews (first names only) with its rating; a host's rating across their listings |
+| `POST /reviews/{id}/report` | Report a review, with a reason |
+| `GET /admin/review-reports`, `POST /admin/reviews/{id}/moderate` | Reported reviews; hide or restore one (audited; the rating is recomputed) |
+| `POST /bookings/{id}/disputes`, `GET /disputes/mine`, `GET /disputes/{id}` | The driver or the host reports a problem with a paid booking, up to 7 days after it ends |
+| `GET /admin/disputes`, `GET`/`PATCH /admin/disputes/{id}` | Dispute queue; under review, resolved (with any refund) or rejected (audited) |
+| `GET /hosts/me/earnings?from&to`, `GET /hosts/me/payouts` | The host's figures, balances and earnings by booking; payouts with their items |
+| `GET /admin/payouts`, `POST /admin/payouts/process` | Payouts; pay every host who is due now (needs an `Idempotency-Key`; also runs every Monday) |
+| `PUT /admin/hosts/{id}/commission` | A host's own commission rate, or null for the platform default (audited) |
+| `GET /admin/risk/flags`, `POST /admin/risk/flags/{id}/review` | Risk flags, highest score first; dismiss, confirm or suspend the user or host (audited) |
+| `GET /admin/users`, `GET /admin/bookings`, `GET /admin/bookings/{id}` | Find users (status, role, name/email/phone); bookings with their status history |
+| `GET /admin/payments`, `GET /admin/payments/{id}` | Payments with their webhook history and ledger entries |
+| `GET`/`PUT /admin/config` | Platform settings (spec 7.3) with their defaults; changes are checked and audited per key |
+| `GET /admin/audit-logs` | The audit log (action, entity, actor, time) |
+| `GET /admin/metrics/summary?from&to` | The spec 20.3 success metrics for a period, as counts and rates |
 
 Access tokens last 15 minutes, refresh tokens 7 days. Every request re-checks the account, so a
 suspension takes effect at once. Roles follow the spec's permission matrix (section 3.2), held
@@ -210,6 +227,33 @@ result. They are created from events and two scheduled jobs, never twice (`dedup
 sent by the worker with up to five attempts and backoff, then `FAILED`. In development, email
 and SMS go to Mailpit (http://localhost:8025); push is a stub that only logs (D61, D62).
 
+**Reviews and disputes** (spec 8.11, 8.15). A driver rates a completed stay once, from My
+bookings; the listing's rating is recomputed in the same transaction as each review, and an
+admin hiding or restoring a reported review recomputes it again. The listing page shows the
+rating, how the stars are spread and the reviews. The driver or the host can report a problem
+with a paid booking until 7 days after it ends; while it is open the host's earnings from
+that booking are held, and an admin resolves it (with a refund if due) or rejects it (D66,
+D67).
+
+**Earnings and payouts** (spec 8.12). Hosts see what they earned, the commission, refunds and
+their share of late fees for a period, where each booking's money is, and their payouts, on
+`/host/earnings.html`. Every Monday from 10:00 India time (or when an admin runs it), each
+verified host with at least ₹100 earned from completed, undisputed bookings is paid out
+through a payout provider (a mock here), once even with several workers, with one item per
+booking and ledger entries for every rupee. A refund after a payout is taken from the next
+one. Hosts also get a weekly digest by email on Mondays (D68-D70).
+
+**Risk** (spec 8.14). Rules run from events: many refused scans, passes shown again after
+use, repeated or very frequent bookings, short bookings cancelled, failed payments, a high
+cancellation rate, suspicious listings and refresh-token reuse. Each raises one open flag per
+rule and person, with a score; nothing is suspended automatically. Admins review the queue and
+can suspend from it (D71).
+
+**Administration** (spec 8.15). Admins have an API (no pages until Gate 9) to look up users,
+bookings with their history and payments with their ledger entries, change the platform
+settings (checked, audited per key, applied at once), read the audit log, and get the success
+metrics of spec 20.3 for any period of up to a year (D72, D73).
+
 ## Layout
 
 ```
@@ -234,15 +278,21 @@ app/modules/     domain modules, added gate by gate (boundaries enforced by impo
                  endpoint, entry logs, revocation, overrides, the gate controller interface,
                  the create-scanner command
   notification/  in-app, email, SMS and push (stub) notifications: created from events and
-                 scheduled jobs, texts, sending with retries, the read API
+                 scheduled jobs, texts, sending with retries, the read API, the weekly digest
+  review/        reviews, ratings, reports and moderation
+  dispute/       disputes and their settlement
+  earnings/      host earnings reports, payouts and the payout provider (mock)
+  risk/          risk signals, rules, flags and the review queue
+  admin/         audit log, platform configuration and the metrics summary (owns no table)
 app/main.py      FastAPI app factory; serves frontend/ at /
 app/worker.py    worker process: outbox dispatcher and periodic jobs (reservation expiry,
                  refunds, payment reconciliation, late fees, sending notifications,
-                 starting soon, overstay, expired idempotency keys)
+                 starting soon, overstay, expired idempotency keys, weekly and
+                 unfinished payouts, the weekly digest, old risk signals)
 alembic/         migrations
 frontend/        static site: landing, search, listing, log in, register, checkout, My
-                 bookings and Notifications pages, and the guard's scanner/; vendor/ holds
-                 Leaflet and jsQR
+                 bookings and Notifications pages, the host's earnings page (host/), and
+                 the guard's scanner/; vendor/ holds Leaflet and jsQR
 tests/           unit/, integration/, architecture/
 docs/            DECISIONS.md, TRACEABILITY.md
 docker/          PostGIS image, Prometheus config
@@ -252,10 +302,15 @@ scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built 
 
 ## Results
 
-| Check | Result (Gate 7) |
+| Check | Result (Gate 8a) |
 |---|---|
-| Tests | 899 passed, none skipped (Gate 6: 846, Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 465 s with coverage |
-| Coverage (`app/`) | 98% (notification service 93%, its handlers 96%, templates, router and channels 100%; payment service 95%; worker 100%) |
+| Tests | 997 passed, none skipped (Gate 7: 899, Gate 6: 846, Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 730 s with coverage |
+| Coverage (`app/`) | 98% (the new modules: admin 97-100%, reviews 98-100%, disputes 96-100%, earnings 96-100%, risk 94-100% with every rule at 100%; worker and periodic jobs 100%) |
+| Reviews (spec 8.11) | only the driver of a completed booking reviews it, once (two racing submissions make one); ratings recomputed with each review, hide and restore; 8 reviews of one listing arriving at the same moment all counted; host rating weighted by review count; first names only in public |
+| Disputes and earnings (spec 8.12, 8.15) | an open dispute holds the host's earnings and keeps them out of payouts; resolving with a refund pays it once and releases the rest; rejecting releases it all; disputes close 7 days after the end; one active per booking (racing openers make one) |
+| Payouts (EARN-R1, R3) | only completed, undisputed bookings; one item per booking; the minimum; a suspended host waits; a refund after a payout is netted from the next; a refused transfer leaves the money available; a payout whose worker died is sent again with the same provider key; four payout runs at once pay once; weekly jobs run once a week whatever the number of workers |
+| Risk (spec 8.14) | every rule from its own events, with thresholds from the platform settings; one open flag per rule and subject, replayed events counted once; nothing suspended automatically; admins dismiss, confirm or suspend from the queue (audited); old signals deleted |
+| Admin API and metrics (spec 8.15, 20.3) | admin only (403 for others); user search, booking and payment lookups with history and ledger; settings checked per key with nothing written on a bad value, audited per changed key, reset with null; the metrics summary on a fixture dataset matches values worked out by hand, and each metric's formula has a unit test |
 | QR and access (spec 18 item 5) | forged, tampered (every single character, Hypothesis), expired, revoked, wrong-listing (reported as not found, nothing logged about the other booking) and malformed passes refused and logged; entry twice and exit without entry refused; a repeated `request_id` gets the first answer; 20 parallel entries: 1 granted; 10 parallel retries of one exit: 1 answer and 9 duplicates; a second successful entry written straight into the table is refused by the index; logs cannot be changed or deleted; passes survive a key rotation; scans work with Redis stopped; no pass token or scanner key in the logs |
 | Overstay (spec 8.10) | the spec's examples (10:00 free, 10:01 one block, 25:00 one, 25:01 two), one microsecond past the grace period is a block, and (Hypothesis) leaving later never costs less and leaving within the grace period costs nothing, whatever the policy |
 | Late fees (spec 18 item 6) | leaving on time opens no fee; a late exit opens one fee that the worker charges (ledger split by the booking's snapshot, driver notified); duplicate exits and replayed events (two threads at once) make one fee; a failed charge leaves the booking `COMPLETED` and the exit logged; retried after 30 min, 1 h, 2 h, 4 h and succeeding later; after five failures it waits for an admin; a provider outage counts as a failed attempt; a charge cut short by a dead worker is asked again with the same key; admin waive (with reason, audited, idempotent) and retry; a fee being charged cannot be waived or retried; a policy change does not touch an existing booking |
@@ -271,8 +326,8 @@ scripts/         seed.py (make seed), bench_search.py (make bench); hero/ built 
 | State machines | every booking transition (all 49 status pairs, checked against the spec's table), host verification (18 pairs) and listing moderation (12 pairs) tested |
 | Lint, format, mypy strict (`app/` and the scripts), import contracts (3), `alembic check` | all pass |
 | Seed (Gate 3) | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing |
-| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline. Gate 6: after paying, checkout showed the pass, and its QR image decoded (jsQR and the browser's BarcodeDetector) to exactly the pass token; My bookings listed both bookings and opened and closed the pass dialog by keyboard, focus returning to its button; at 360 px the header fits with the bookings icon. The scanner (1280, 375 and 360 px): a wrong key refused; the camera loop with a test video stream, through BarcodeDetector and through jsQR, granted an entry and did not resend a pass held in view; pasted passes (garbage, forged, entry, exit, a second exit: "already left"); override shown to a driver as "Log in as host", then done as the host with a reason; a revoked key returned the scanner to sign-in; the only console error was the deliberate wrong key's 401. Gate 7 (a driver with seven late exits: fees charged, one failed with a retry time, one waived): the bell's count on every page; the Notifications page newest first with unread rows marked, opening one marks it read and follows its link, "Mark all as read" clears the list and the bell, and Back shows the current state (a stale cached answer was found here and fixed, D65); My bookings shows each fee as charged, still due with the next attempt's time, or waived; at 1280 px and 360 px with no horizontal scroll (the header's Log out pill wrapped at 360 px and was fixed); the console showed two 401 answers from earlier page loads and no other errors |
-| `make up` + `make check` from a clean copy (fresh virtualenv and volumes) | pass (Gate 7): the files to be committed, exported to a new folder, started with fresh volumes; the database migrated to 0008 on start and seeded 10,000 listings (9,556 live). Over HTTP and the real worker: a booking paid through the mock gateway; "Booking confirmed" in-app and by email (the host's "New booking" email too), `Cache-Control: no-store` on the answer; entry granted; the booking's times then moved two hours back in that throwaway database, and the overstay job emailed "Your parking time is over" within a minute; exit granted, 41 minutes late, ₹150; the worker charged it (`CAPTURED`, ledger ₹120 to the host and ₹30 to the platform), notified in-app and by email; "Mark all as read" left nothing unread. Email links pointed at the stack's own port. No scanner key, token or email address in the API or worker logs, and no errors. The same copy's fresh virtualenv ran `make check`: 899 passed |
+| Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline. Gate 6: after paying, checkout showed the pass, and its QR image decoded (jsQR and the browser's BarcodeDetector) to exactly the pass token; My bookings listed both bookings and opened and closed the pass dialog by keyboard, focus returning to its button; at 360 px the header fits with the bookings icon. The scanner (1280, 375 and 360 px): a wrong key refused; the camera loop with a test video stream, through BarcodeDetector and through jsQR, granted an entry and did not resend a pass held in view; pasted passes (garbage, forged, entry, exit, a second exit: "already left"); override shown to a driver as "Log in as host", then done as the host with a reason; a revoked key returned the scanner to sign-in; the only console error was the deliberate wrong key's 401. Gate 7 (a driver with seven late exits: fees charged, one failed with a retry time, one waived): the bell's count on every page; the Notifications page newest first with unread rows marked, opening one marks it read and follows its link, "Mark all as read" clears the list and the bell, and Back shows the current state (a stale cached answer was found here and fixed, D65); My bookings shows each fee as charged, still due with the next attempt's time, or waived; at 1280 px and 360 px with no horizontal scroll (the header's Log out pill wrapped at 360 px and was fixed); the console showed two 401 answers from earlier page loads and no other errors. Gate 8a (a driver with five bookings at one listing, its host, payouts and a resolved problem report): My bookings at 1280 px offers "Rate your stay" and "Report a problem" where they apply; both forms refuse empty input, send, redraw the card with its note ("You rated this stay 5 out of 5", the report's state) and move the focus to it; Escape and Cancel close them. The listing page shows the rating, the star bars and the reviews. The host's earnings page shows figures that add up (₹600 paid, −₹58 fee, −₹20 refund, ₹522 earned; ₹270 on hold; ₹162 paid out), reloads when the period changes, and tells a driver "This page is for hosts". All three at 1280 px and 360 px with no horizontal scroll (the earnings table's phone cards ran a booking's title, dates and status together; fixed). Console: 401 answers from earlier page loads and the driver's expected 403 only |
+| `make up` + `make check` from a clean copy (fresh virtualenv and volumes) | pass (Gate 8a): the files to be committed, exported to a new folder, started with fresh volumes; the database migrated to 0012 on start and seeded 10,000 listings (9,556 live). Over HTTP and the real worker: a booking (sent with its search session) paid through the mock gateway; entry and exit granted; the pass shown again refused and flagged `RISK_QR_REPLAY`; the earnings released (₹54 of ₹60); with the minimum set to ₹10 through `PUT /admin/config`, a payout run paid ₹54 in one item; a 5-star review shown on the listing; a problem report resolved with a ₹10 refund, paid by the worker, leaving the host −₹9 for the next payout; "payout processed" and "dispute resolved" emails sent; the metrics summary agreed (conversion 1 of 1, GMV ₹60, QR scans 2 of 3, 1 failed access, refund 1 of 1, dispute 1 of 1); the booking's history and the audit log read back. This check found that `PUT /admin/config` answered with the old value of a key already stored (a later read was right); fixed, and the config test now changes a stored value. No errors, tokens, scanner keys or email addresses in the API or worker logs. The same copy's fresh virtualenv ran `make check`: 997 passed |
 | CI | workflow written; not yet run on GitHub (no remote) |
 
 **Concurrency** (spec 10, `tests/integration/test_booking_concurrency.py`). 100 drivers book the
@@ -304,7 +359,7 @@ worker with `--reload`):
 
 Target (spec 16.1): nearby search p95 under 500 ms, other API calls under 300 ms; met with a
 wide margin. With 8 clients the time is mostly queueing in the single development worker. The
-full load test (50 virtual users, bookings and scans) is Gate 8.
+full load test (50 virtual users, bookings and scans) is Gate 8b.
 
 ## Known limitations
 
@@ -314,10 +369,9 @@ full load test (50 virtual users, bookings and scans) is Gate 8.
   need that path (D49).
 - Late fees are charged to the driver's saved payment method through the mock provider only
   (see the regulatory note above). Waiving or re-charging a fee is an admin API call; the admin
-  pages come in Gate 8. Bookings cannot be cancelled from "My bookings" yet (the API can).
+  pages come in Gate 9. Bookings cannot be cancelled from "My bookings" yet (the API can).
 - Push notifications are a stub that only logs, and no notification uses push yet (D62).
-  Host notifications have no host page to link to yet. The "payout processed" notification
-  and the host's weekly digest come with payouts in Gate 8.
+  Host notifications other than payouts have no host page to link to yet.
 - Email and SMS are sent at least once: if the worker dies between sending and recording,
   the message is sent again when its lease runs out (D61).
 - There is no host page for gates and scanner devices yet: use the API or
@@ -328,15 +382,20 @@ full load test (50 virtual users, bookings and scans) is Gate 8.
 - The scanner's camera needs a secure address (https, or localhost on the same machine); on
   plain http from another device, type or paste the pass instead. The camera was checked with
   a test video stream in the in-app browser (Chromium), not with a real phone camera.
-- Risk rules (QR replay across gates, bad webhook signatures) come in Gate 8; the events
-  they need are already published.
+- A bad webhook signature is counted in Prometheus but raises no risk flag: there is no user
+  to flag (D71).
+- Payouts use a mock payout provider only (no real bank transfer).
+- A cancelled booking's kept share and a no-show booking's earnings are never paid out: the
+  spec pays only completed bookings (D74, a question for the owner).
+- Reviews can be reported through the API only; the button comes with the admin pages (Gate
+  9). Admins use the API for disputes, payouts, risk flags and configuration until then.
 - The access token is kept in the browser's localStorage so tabs share it; the refresh token
   is an HttpOnly cookie (F4).
 - In this Colima setup the API's auto-reload did not pick up changed code during Gate 4;
   `docker compose restart api` (and `worker`) does.
-- There are no password-reset, phone-verification, host or admin pages yet (the API works;
-  try it at `/docs`). Pages the header and footer link to (host dashboard, footer pages)
-  answer with a JSON 404.
+- There are no password-reset, phone-verification or admin pages and no host pages except
+  earnings yet (the API works; try it at `/docs`). Pages the header and footer link to (host
+  dashboard, footer pages) answer with a JSON 404.
 - Place search and map tiles use OpenStreetMap's public services (Nominatim, tile servers),
   whose usage policies suit development and light use only; production needs a paid or
   self-hosted provider and a contact address in `GEOCODER_USER_AGENT`.
@@ -349,8 +408,6 @@ full load test (50 virtual users, bookings and scans) is Gate 8.
 - Reinstating a suspended host or account does not switch their listings back on; the host
   does that.
 - Email addresses are never verified: the spec defines phone verification only.
-- Reusing a refresh token revokes the session chain and records an event, but no risk flag is
-  raised until the Risk module exists (Gate 8).
 - Behind a reverse proxy, rate limits need the proxy's client-IP header configured, or all
   clients share one limit.
 - Development text messages go to Mailpit; there is no real SMS provider.

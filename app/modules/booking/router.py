@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import JSONResponse
 
 from app.core.auth import Capability, Principal
+from app.core.clock import UtcDatetime
 from app.core.deps import (
+    AdminDep,
     MetaDep,
     OptionalPrincipalDep,
     RateLimiterDep,
@@ -20,6 +22,8 @@ from app.core.deps import (
 from app.core.rate_limit import Rule
 from app.modules.booking import service
 from app.modules.booking.schemas import (
+    AdminBookingDetail,
+    AdminBookingPage,
     BookingPage,
     BookingResponse,
     BookingStatus,
@@ -84,6 +88,13 @@ def create_booking(
     meta: MetaDep,
     settings: SettingsDep,
     idempotency_key: IdempotencyKey = None,
+    search_session: Annotated[
+        str | None,
+        Header(
+            alias="X-Search-Session",
+            description="The browser tab's search session, for search-to-booking time",
+        ),
+    ] = None,
 ) -> JSONResponse:
     limiter.enforce(CREATE_PER_USER, str(principal.user_id))
     result = service.create_booking(
@@ -95,6 +106,7 @@ def create_booking(
         open_payment=partial(
             payment_service.open_booking_payment, provider=settings.payment_provider
         ),
+        search_session=search_session,
     )
     headers = {"Idempotent-Replayed": "true"} if result.replayed else None
     return JSONResponse(result.body, status_code=result.status_code, headers=headers)
@@ -152,3 +164,36 @@ def list_host_bookings(
     offset: Offset = 0,
 ) -> HostBookingPage:
     return service.list_host_bookings(session, principal, status_filter, listing_id, limit, offset)
+
+
+# ---------- admin (ADMIN-F4) ----------
+
+
+@router.get(
+    "/admin/bookings",
+    response_model=AdminBookingPage,
+    summary="Bookings by status, driver, listing and start time, latest start first",
+)
+def admin_bookings(
+    _: AdminDep,
+    session: SessionDep,
+    state: Annotated[BookingStatus | None, Query(alias="status")] = None,
+    user_id: uuid.UUID | None = None,
+    listing_id: uuid.UUID | None = None,
+    start: Annotated[
+        UtcDatetime | None, Query(alias="from", description="Starts at or after")
+    ] = None,
+    end: Annotated[UtcDatetime | None, Query(alias="to", description="Starts before")] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> AdminBookingPage:
+    return service.admin_list(session, state, user_id, listing_id, start, end, limit, offset)
+
+
+@router.get(
+    "/admin/bookings/{booking_id}",
+    response_model=AdminBookingDetail,
+    summary="One booking with its status history",
+)
+def admin_booking(booking_id: uuid.UUID, _: AdminDep, session: SessionDep) -> AdminBookingDetail:
+    return service.admin_get(session, booking_id)

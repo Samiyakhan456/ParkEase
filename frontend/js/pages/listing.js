@@ -1,6 +1,8 @@
 // listing.html?id=: one live listing (spec 15.4). Photos (or the line art of its kind of
 // space), details, features, prices, a small map and the booking panel (js/booking-panel.js).
 // A search with a time window passes start, end, booking_type and vehicle_type along.
+// Below the map: the listing's rating, how many reviews gave each number of stars, and the
+// reviews themselves, newest first, with each reviewer's first name (REV-F3).
 import { apiGet } from '../api.js';
 import { spaceArt } from '../art.js';
 import { initBookingPanel } from '../booking-panel.js';
@@ -9,9 +11,11 @@ import {
 } from '../format.js';
 import { initLayout } from '../layout.js';
 import { createMap, placePin } from '../map.js';
+import { formatDate } from '../time.js';
 
 initLayout();
 
+const REVIEWS_PAGE = 5;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const $ = (selector) => document.querySelector(selector);
 
@@ -94,6 +98,93 @@ function renderMap(listing) {
   $('[data-osm-link]').href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
 }
 
+// ---------- reviews (REV-F3) ----------
+
+const reviews = { listingId: null, loaded: 0, total: 0 };
+
+function starsText(rating) {
+  return '★'.repeat(rating) + '☆'.repeat(5 - rating);
+}
+
+function reviewItem(review) {
+  const item = element('li', 'review');
+  const head = element('p', 'review__head');
+  const stars = element('span', 'review__stars', starsText(review.rating));
+  stars.setAttribute('role', 'img');
+  stars.setAttribute('aria-label', `${review.rating} out of 5 stars`);
+  const date = element('time', 'review__date', formatDate(review.created_at));
+  date.dateTime = review.created_at;
+  head.append(stars, element('span', 'review__author', review.author), date);
+  item.append(head);
+  if (review.comment) item.append(element('p', 'review__comment', review.comment));
+  return item;
+}
+
+function renderSummary(page) {
+  $('[data-reviews-average]').textContent = `★ ${page.rating_avg.toFixed(1)}`;
+  $('[data-reviews-count]').textContent = `from ${plural(page.rating_count, 'review')}`;
+  const bars = [5, 4, 3, 2, 1].map((stars) => {
+    const count = page.distribution[stars - 1];
+    const row = element('li', 'reviews__bar');
+    const label = element('span', 'reviews__bar-label', `${stars} ★`);
+    label.setAttribute('aria-label', plural(stars, 'star'));
+    const track = element('span', 'reviews__track');
+    track.setAttribute('aria-hidden', 'true');
+    const fill = element('span', 'reviews__fill');
+    fill.style.width = `${page.rating_count ? (100 * count) / page.rating_count : 0}%`;
+    track.append(fill);
+    row.append(label, track, element('span', 'reviews__bar-count', String(count)));
+    return row;
+  });
+  $('[data-reviews-bars]').replaceChildren(...bars);
+  $('[data-reviews-summary]').hidden = false;
+}
+
+async function loadReviews() {
+  const page = await apiGet(`/listings/${encodeURIComponent(reviews.listingId)}/reviews`, {
+    limit: REVIEWS_PAGE, offset: reviews.loaded,
+  });
+  if (reviews.loaded === 0) {
+    if (page.rating_count > 0) renderSummary(page);
+    $('[data-reviews-empty]').hidden = page.total > 0;
+  }
+  reviews.total = page.total;
+  reviews.loaded += page.items.length;
+  $('[data-reviews-list]').append(...page.items.map(reviewItem));
+  $('[data-reviews-more]').hidden = reviews.loaded >= reviews.total;
+  return page.items.length;
+}
+
+async function startReviews(listing) {
+  reviews.listingId = listing.id;
+  const section = $('[data-reviews]');
+  try {
+    await loadReviews();
+  } catch {
+    $('[data-reviews-problem]').hidden = false;
+  } finally {
+    section.setAttribute('aria-busy', 'false');
+  }
+}
+
+$('[data-reviews-more]').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  const firstNew = reviews.loaded;
+  try {
+    await loadReviews();
+    const next = $('[data-reviews-list]').children[firstNew];
+    if (next) {
+      next.tabIndex = -1;
+      next.focus();
+    }
+  } catch {
+    $('[data-reviews-problem]').hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 function render(listing) {
   document.title = `${listing.title} | ParkEase`;
   const type = TYPE_LABELS[listing.parking_type];
@@ -122,6 +213,7 @@ function render(listing) {
   initBookingPanel(listing);
   $('[data-content]').hidden = false;
   renderMap(listing); // after the section is shown, so Leaflet can measure it
+  startReviews(listing);
 }
 
 function showProblem(title, text, retry) {

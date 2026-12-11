@@ -7,17 +7,22 @@ from sqlalchemy.schema import SchemaItem
 import app.core.analytics
 import app.core.audit
 import app.core.idempotency
+import app.core.jobs
 import app.core.outbox
 import app.core.platform_config
 import app.modules.access.models
 import app.modules.availability.models
 import app.modules.booking.models
+import app.modules.dispute.models
+import app.modules.earnings.models
 import app.modules.geo.models
 import app.modules.host.models
 import app.modules.identity.models
 import app.modules.listing.models
 import app.modules.notification.models
-import app.modules.payment.models  # noqa: F401
+import app.modules.payment.models
+import app.modules.review.models
+import app.modules.risk.models  # noqa: F401
 from alembic import context
 from app.core.config import get_settings
 from app.core.db import Base

@@ -252,7 +252,13 @@ def test_full_listing_answers_no_availability_and_records_the_conflict_AVAIL_R1(
     assert clash.json()["error"]["details"] == {"reason": "FULL"}
     assert book(client, other, spot, end, end + timedelta(hours=1)).status_code == 201
     with session_factory() as session:
-        conflicts = session.execute(select(AnalyticsEvent)).scalars().all()
+        conflicts = (
+            session.execute(
+                select(AnalyticsEvent).where(AnalyticsEvent.event_type == "BOOKING_CONFLICT")
+            )
+            .scalars()
+            .all()
+        )
         assert [(c.event_type, c.payload) for c in conflicts] == [
             ("BOOKING_CONFLICT", {"listing_id": str(spot), "reason": "FULL"})
         ]

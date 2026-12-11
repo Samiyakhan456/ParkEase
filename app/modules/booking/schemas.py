@@ -158,3 +158,29 @@ class HostBookingPage(BaseModel):
     limit: int
     offset: int
     total: int
+
+
+class AdminBooking(BookingResponse):
+    """ADMIN-F4: a booking and whose it is."""
+
+    user_id: uuid.UUID
+
+
+class AdminBookingPage(BaseModel):
+    items: list[AdminBooking]
+    limit: int
+    offset: int
+    total: int
+
+
+class StatusChange(BaseModel):
+    from_status: BookingStatus | None
+    to_status: BookingStatus
+    actor: str = Field(description="driver, host, admin, system, payment or access")
+    reason: str | None
+    request_id: str | None
+    at: datetime
+
+
+class AdminBookingDetail(AdminBooking):
+    history: list[StatusChange]

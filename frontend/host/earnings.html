@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Earnings | ParkEase</title>
+  <meta name="description" content="What your ParkEase spaces earn, and your payouts.">
+  <meta name="theme-color" content="#f5f8fb">
+  <meta name="robots" content="noindex">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&amp;display=swap">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/pages/earnings.css">
+
+  <script type="module" src="/js/pages/host-earnings.js"></script>
+</head>
+<body class="app-page app-page--earnings">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-header-slot" data-site-header></div>
+
+  <main id="main" class="earnings" aria-busy="true" data-earnings>
+    <header class="earnings__intro">
+      <div>
+        <h1 class="earnings__title">Earnings</h1>
+        <p class="earnings__lead">What your spaces earn, and when it reaches your bank account.</p>
+      </div>
+      <div class="field earnings__period" data-period-field hidden>
+        <label class="field__label" for="period">Period</label>
+        <select class="input select" id="period" data-period>
+          <option value="7">Last 7 days</option>
+          <option value="30" selected>Last 30 days</option>
+          <option value="90">Last 90 days</option>
+          <option value="365">Last 12 months</option>
+        </select>
+      </div>
+    </header>
+
+    <div class="earnings__loading" data-loading aria-hidden="true">
+      <div class="skeleton earnings__loading-tiles"></div>
+      <div class="skeleton earnings__loading-block"></div>
+    </div>
+
+    <div class="earnings__problem" role="alert" data-problem hidden></div>
+
+    <div class="earnings__content" data-content hidden>
+      <section class="earnings__section" aria-labelledby="balances-title">
+        <h2 class="earnings__section-title" id="balances-title">Your money now</h2>
+        <ul class="balances" role="list">
+          <li class="balance balance--available">
+            <span class="balance__label">Ready for payout</span>
+            <strong class="balance__amount" data-balance="available"></strong>
+            <span class="balance__hint" data-available-hint></span>
+          </li>
+          <li class="balance">
+            <span class="balance__label">Waiting for stays to end</span>
+            <strong class="balance__amount" data-balance="pending"></strong>
+            <span class="balance__hint">Ready for payout once the driver has left.</span>
+          </li>
+          <li class="balance" data-held hidden>
+            <span class="balance__label">On hold</span>
+            <strong class="balance__amount" data-balance="held"></strong>
+            <span class="balance__hint">While a problem reported about a booking is looked into.</span>
+          </li>
+          <li class="balance">
+            <span class="balance__label">Paid out</span>
+            <strong class="balance__amount" data-balance="paid"></strong>
+            <span class="balance__hint">To your bank account so far.</span>
+          </li>
+        </ul>
+      </section>
+
+      <div class="earnings__report" aria-live="polite" aria-busy="false" data-report>
+        <section class="earnings__section" aria-labelledby="period-title">
+          <h2 class="earnings__section-title" id="period-title" data-period-title></h2>
+          <dl class="figures">
+            <div class="figures__row"><dt>Paid by drivers</dt><dd data-figure="gross"></dd></div>
+            <div class="figures__row"><dt>ParkEase fee</dt><dd data-figure="commission"></dd></div>
+            <div class="figures__row"><dt>Refunded to drivers</dt><dd data-figure="refunds"></dd></div>
+            <div class="figures__row"><dt>Your share of late fees</dt><dd data-figure="penalty"></dd></div>
+            <div class="figures__row figures__row--total"><dt>You earned</dt><dd data-figure="net"></dd></div>
+          </dl>
+          <p class="earnings__note">Each amount counts on the day it was paid, refunded or charged.</p>
+        </section>
+
+        <section class="earnings__section" aria-labelledby="by-booking-title">
+          <h2 class="earnings__section-title" id="by-booking-title">By booking</h2>
+          <p class="earnings__empty" data-bookings-empty hidden>No money moved for your spaces in this period.</p>
+          <table class="earning-table" data-bookings-table hidden>
+            <caption class="visually-hidden">Earnings by booking in the period</caption>
+            <thead>
+              <tr>
+                <th scope="col">Booking</th>
+                <th scope="col" class="earning-table__money">Paid</th>
+                <th scope="col" class="earning-table__money">Fee</th>
+                <th scope="col" class="earning-table__money">Refunds</th>
+                <th scope="col" class="earning-table__money">Late fees</th>
+                <th scope="col" class="earning-table__money">You earn</th>
+                <th scope="col">Where it is</th>
+              </tr>
+            </thead>
+            <tbody data-bookings></tbody>
+          </table>
+          <div class="earnings__more" data-bookings-more hidden>
+            <button class="button button--secondary" type="button" data-bookings-more-button>Show more bookings</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="earnings__section" aria-labelledby="payouts-title">
+        <h2 class="earnings__section-title" id="payouts-title">Payouts</h2>
+        <p class="earnings__empty" data-payouts-empty hidden></p>
+        <ul class="payout-list" role="list" data-payouts hidden></ul>
+        <div class="earnings__more" data-payouts-more hidden>
+          <button class="button button--secondary" type="button" data-payouts-more-button>Show older payouts</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div data-site-footer></div>
+</body>
+</html>

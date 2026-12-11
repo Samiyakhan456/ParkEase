@@ -97,6 +97,14 @@ class HostSuspendRequest(_WriteModel):
     reason: Reason
 
 
+class HostCommissionRequest(_WriteModel):
+    """EARN-R2: the host's own commission rate in basis points, or null for the platform
+    default. Both fields are required, so a missing rate is never read as "default"."""
+
+    commission_bps: Annotated[int, Field(ge=0, le=10_000)] | None
+    reason: Reason
+
+
 class BankAccountView(BaseModel):
     account_holder_name: str
     account_number_masked: str = Field(examples=["XXXX5678"])
