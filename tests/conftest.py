@@ -1,6 +1,12 @@
 """Shared fixtures. Tests run against the real PostgreSQL/PostGIS, Redis and Mailpit from
 docker-compose (`make services`), never SQLite or mocks (spec section 18)."""
 
+# First, before anything imports the app (app/main.py builds it at import time): the required
+# secrets, as fixed test-only values put into os.environ (DECISIONS D89).
+from tests.fixed_secrets import TEST_ENVIRONMENT
+
+# isort: split
+
 import os
 import socket
 import tempfile
@@ -67,6 +73,9 @@ def database_url() -> str:
 
 def make_settings(**overrides: object) -> Settings:
     values: dict[str, object] = {
+        # The fixed test-only secrets, named explicitly so a test that changes os.environ
+        # still gets them; a test may override any of them.
+        **{name.lower(): value for name, value in TEST_ENVIRONMENT.items()},
         "env": "test",
         "database_url": TEST_DATABASE_URL,
         "redis_url": TEST_REDIS_URL,

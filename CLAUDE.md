@@ -17,6 +17,7 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 ## Commands
 | What | Command |
 |---|---|
+| Create `.env` and fill in its empty secrets (never changes a set one, prints no value, mode 600) | `make env` (`make up`, `make worker`, `make makemigrations` and `make loadtest` run it first) |
 | Start everything (db, redis, mailpit, api, worker) | `make up` (API on http://localhost:8000, or `API_PORT=8001 make up`) |
 | Stop | `make down` |
 | Logs | `make logs` |
@@ -40,9 +41,12 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 
 Tests need `make services` running (db, redis, mailpit). They use the database
 `parkease_test` (created and migrated automatically, emptied before each test that uses it) and
-Redis db 15. Docker runs in Colima: `colima start` if it is down. Port 8000 may be taken by
-another project on this Mac: use `API_PORT=8001 make up`. Under Colima the API's auto-reload
-may miss code changes: `docker compose restart api worker` (the worker never reloads).
+Redis db 15. They get fixed test-only secrets from `tests/fixed_secrets.py`, which
+`tests/conftest.py` imports before anything imports the app; nothing in `app/` has a built-in
+secret (D89), and production refuses the test-only ones. Docker runs in Colima: `colima start`
+if it is down. Port 8000 may be taken by another project on this Mac: use
+`API_PORT=8001 make up`. Under Colima the API's auto-reload may miss code changes:
+`docker compose restart api worker` (the worker never reloads).
 
 ## Module boundary rules (spec 6.2, enforced by `lint-imports`)
 1. Each table is owned by exactly one module. Only Booking changes booking lifecycle state;
@@ -76,6 +80,9 @@ may miss code changes: `docker compose restart api worker` (the worker never rel
   put secrets in an outbox payload.
 - Rate limits: `RateLimiter.enforce(Rule(...), subject)` in the router; values go in
   `docs/DECISIONS.md`.
+- Secrets are required settings with no built-in value, in every environment (D89). A new one
+  goes in `Settings._check_secrets`, blank in `.env.example`, in `scripts/make_env.py` and in
+  `tests/fixed_secrets.py` (and its fingerprint in `_TEST_ONLY_SHA256`).
 - Sensitive fields (bank, identity numbers): encrypt with `FieldCipherDep`
   (`app.core.crypto`), return only `mask(...)`, put field names (never values) in audit rows.
 - Uploads: read with `read_limited`, validate with `app.core.uploads` (`clean_photo`,

@@ -9,11 +9,12 @@ from PIL import Image
 from pydantic import ValidationError
 
 from app.core import uploads
-from app.core.config import DEVELOPMENT_FIELD_ENCRYPTION_KEY, Settings
+from app.core.config import Settings
 from app.core.crypto import FieldCipher, mask
 from app.core.errors import AppError
 from app.core.storage import LocalStorage, random_key
 from tests.factories import image_bytes, pdf_bytes
+from tests.fixed_secrets import TEST_FIELD_ENCRYPTION_KEY
 
 # ---------- field encryption ----------
 
@@ -53,9 +54,13 @@ def test_mask_shows_last_four_only() -> None:
     assert mask("") == "XXXX"
 
 
-def test_settings_default_key_outside_production() -> None:
-    settings = Settings(_env_file=None, env="test")  # type: ignore[call-arg]
-    assert settings.field_encryption_keys == [DEVELOPMENT_FIELD_ENCRYPTION_KEY]
+@pytest.mark.parametrize("env", ["development", "test"])
+def test_settings_have_no_default_key_outside_production_D89(env: str) -> None:
+    """No built-in key: an empty one is refused, not replaced (spec 16.3, DECISIONS D89)."""
+    with pytest.raises(ValidationError, match="FIELD_ENCRYPTION_KEY is required"):
+        Settings(_env_file=None, env=env, field_encryption_key="")  # type: ignore[call-arg]
+    with pytest.raises(ValidationError, match="FIELD_ENCRYPTION_KEY is required"):
+        Settings(_env_file=None, env=env, field_encryption_key=" , ")  # type: ignore[call-arg]
 
 
 def test_settings_accept_comma_separated_keys() -> None:
@@ -70,7 +75,15 @@ def test_settings_reject_invalid_keys(key: str) -> None:
         Settings(_env_file=None, env="test", field_encryption_key=key)  # type: ignore[call-arg]
 
 
-@pytest.mark.parametrize("key", ["", DEVELOPMENT_FIELD_ENCRYPTION_KEY])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "",
+        TEST_FIELD_ENCRYPTION_KEY,
+        f"{Fernet.generate_key().decode()},{TEST_FIELD_ENCRYPTION_KEY}",
+    ],
+    ids=["empty", "test-only", "test-only-in-a-rotation"],
+)
 def test_production_requires_a_real_key(key: str) -> None:
     with pytest.raises(ValidationError, match="FIELD_ENCRYPTION_KEY"):
         Settings(  # type: ignore[call-arg]

@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 from functools import lru_cache
@@ -13,18 +14,33 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-# Used only outside production when JWT_SECRET is empty, so a fresh clone runs without setup.
-# Production refuses it (and any secret shorter than 32 characters).
-DEVELOPMENT_JWT_SECRET = "REMOVED-RETIRED-DEV-SECRET"  # noqa: S105
-MIN_PRODUCTION_SECRET_LENGTH = 32
-# A valid Fernet key, used only outside production when FIELD_ENCRYPTION_KEY is empty.
-# Production refuses it.
-DEVELOPMENT_FIELD_ENCRYPTION_KEY = "REMOVED-RETIRED-DEV-SECRET"
-# Signs the mock payment provider's webhooks outside production when MOCK_WEBHOOK_SECRET is
-# empty. Production refuses it.
-DEVELOPMENT_MOCK_WEBHOOK_SECRET = "REMOVED-RETIRED-DEV-SECRET"  # noqa: S105
-# Signs QR passes outside production when QR_SECRETS is empty. Production refuses it.
-DEVELOPMENT_QR_SECRET = "REMOVED-RETIRED-DEV-SECRET"  # noqa: S105
+# Every secret must be set explicitly, in every environment; there are no built-in values.
+# `make env` generates the missing ones into .env (DECISIONS D89). The same rules apply
+# everywhere: at least 32 characters, no "change-me", and never a value that is public.
+MIN_SECRET_LENGTH = 32
+# SHA-256 fingerprints of public values, so no secret can be one of them: the development
+# defaults built in until Gate 9c (they remain in the Git history) are refused everywhere ...
+_RETIRED_DEVELOPMENT_SHA256 = frozenset(
+    {
+        # the old JWT_SECRET
+        "879883fc86c8664c4a13478ee234b6f484705b89047c161b8dc81f815f4a67a2",
+        # the old FIELD_ENCRYPTION_KEY
+        "d3adffd4990771d69d056465d5f13e6a5981e8945c6bdf9d4f68300c246b04a1",
+        # the old MOCK_WEBHOOK_SECRET
+        "a2d1d7c5f27d0f9016e6d2dc9d528f2e70ab27a13e7c6925bf62d2df7b1d35e4",
+        # the old QR_SECRETS secret (key id k1)
+        "9f92b81c88f2a9c0b2cced82bd931fbfdb46462cc0bd031a236fd5e71b31c0e1",
+    }
+)
+# ... and the fixed test-only values of tests/fixed_secrets.py are refused in production.
+_TEST_ONLY_SHA256 = frozenset(
+    {
+        "6019689408837a680dc9c10e280d34c57e617552f2699fa909ba5d70ca6f49d4",
+        "c56a1e92470a99dbd7d4466f69b82a34d54061fa73f529941d867bfbbbfe8bd9",
+        "1b80e35906a2c0ecf822bebc0d771b725dcf6192c48712ee7499792579ac0885",
+        "7adf7cefd3f9059ad7d0b42fd3da837aeca0bf86ef25628a14a6845e5719510f",
+    }
+)
 QR_KID_PATTERN = r"^[A-Za-z0-9_-]{1,16}$"
 
 
@@ -32,7 +48,11 @@ class Settings(BaseSettings):
     """Process configuration. Business policy that changes at runtime lives in
     `platform_config` instead (from a later gate)."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # hide_input_in_errors: a refused setting is named in the error, but no input value is
+    # echoed, since the input holds the secrets.
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+    )
 
     env: Literal["development", "test", "production"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -130,50 +150,31 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_secrets(self) -> Self:
-        if self.env == "production":
-            if (
-                len(self.jwt_secret) < MIN_PRODUCTION_SECRET_LENGTH
-                or "change-me" in self.jwt_secret
-                or self.jwt_secret == DEVELOPMENT_JWT_SECRET
-            ):
-                raise ValueError(
-                    "JWT_SECRET must be set to a random value of at least "
-                    f"{MIN_PRODUCTION_SECRET_LENGTH} characters in production"
-                )
-        elif not self.jwt_secret:
-            self.jwt_secret = DEVELOPMENT_JWT_SECRET
-
-        if not self.field_encryption_key and not self.is_production:
-            self.field_encryption_key = DEVELOPMENT_FIELD_ENCRYPTION_KEY
-        keys = self.field_encryption_keys
-        if not keys or not all(_is_fernet_key(key) for key in keys):
-            raise ValueError(
-                "FIELD_ENCRYPTION_KEY must be one or more comma-separated Fernet keys "
-                '(python -c "from cryptography.fernet import Fernet; '
-                'print(Fernet.generate_key().decode())")'
-            )
-        if self.is_production and DEVELOPMENT_FIELD_ENCRYPTION_KEY in keys:
-            raise ValueError("FIELD_ENCRYPTION_KEY must not be the development key in production")
-        if self.is_production:
-            if (
-                len(self.mock_webhook_secret) < MIN_PRODUCTION_SECRET_LENGTH
-                or "change-me" in self.mock_webhook_secret
-                or self.mock_webhook_secret == DEVELOPMENT_MOCK_WEBHOOK_SECRET
-            ):
-                raise ValueError(
-                    "MOCK_WEBHOOK_SECRET must be set to a random value of at least "
-                    f"{MIN_PRODUCTION_SECRET_LENGTH} characters in production"
-                )
-        elif not self.mock_webhook_secret:
-            self.mock_webhook_secret = DEVELOPMENT_MOCK_WEBHOOK_SECRET
+        production = self.is_production
+        _check_secret("JWT_SECRET", self.jwt_secret, production=production)
+        self._check_field_encryption_keys()
+        _check_secret("MOCK_WEBHOOK_SECRET", self.mock_webhook_secret, production=production)
         self._check_qr_secrets()
         if self.search_default_radius_m > self.search_max_radius_m:
             raise ValueError("SEARCH_DEFAULT_RADIUS_M must not exceed SEARCH_MAX_RADIUS_M")
         return self
 
+    def _check_field_encryption_keys(self) -> None:
+        keys = self.field_encryption_keys
+        if not keys:
+            raise ValueError(f"FIELD_ENCRYPTION_KEY is required: {_HOW_TO_SET}")
+        if not all(_is_fernet_key(key) for key in keys):
+            raise ValueError(
+                "FIELD_ENCRYPTION_KEY must be one or more comma-separated Fernet keys "
+                '(python -c "from cryptography.fernet import Fernet; '
+                'print(Fernet.generate_key().decode())")'
+            )
+        for key in keys:
+            _check_not_public("FIELD_ENCRYPTION_KEY", key, production=self.is_production)
+
     def _check_qr_secrets(self) -> None:
-        if not self.qr_secrets.strip() and not self.is_production:
-            self.qr_secrets = json.dumps({self.qr_active_kid: DEVELOPMENT_QR_SECRET})
+        if not self.qr_secrets.strip():
+            raise ValueError(f"QR_SECRETS is required: {_HOW_TO_SET}")
         secrets = self.qr_secret_map
         if not secrets or self.qr_active_kid not in secrets:
             raise ValueError("QR_SECRETS must be a JSON object that includes QR_ACTIVE_KID")
@@ -182,15 +183,7 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "QR_SECRETS keys must be 1-16 letters, digits, _ or -, each with a secret"
                 )
-            if self.is_production and (
-                len(secret) < MIN_PRODUCTION_SECRET_LENGTH
-                or "change-me" in secret
-                or secret == DEVELOPMENT_QR_SECRET
-            ):
-                raise ValueError(
-                    f"QR_SECRETS[{kid!r}] must be a random value of at least "
-                    f"{MIN_PRODUCTION_SECRET_LENGTH} characters in production"
-                )
+            _check_secret(f"QR_SECRETS[{kid!r}]", secret, production=self.is_production)
 
     @property
     def qr_secret_map(self) -> dict[str, str]:
@@ -218,6 +211,35 @@ class Settings(BaseSettings):
     def mock_gateway_enabled(self) -> bool:
         """The dev-only mock gateway endpoints (spec 11.2)."""
         return not self.is_production and self.payment_provider == "mock"
+
+
+_HOW_TO_SET = (
+    "set it in the environment or in .env (`make env` generates every missing secret into .env)"
+)
+
+
+def _check_secret(name: str, value: str, *, production: bool) -> None:
+    """A required secret: set, long and random-looking enough, and not a public value. The
+    error names the setting, never its value."""
+    if not value:
+        raise ValueError(f"{name} is required: {_HOW_TO_SET}")
+    if len(value) < MIN_SECRET_LENGTH or "change-me" in value:
+        raise ValueError(
+            f"{name} must be a random value of at least {MIN_SECRET_LENGTH} characters "
+            "(`make env` generates one when the setting is empty)"
+        )
+    _check_not_public(name, value, production=production)
+
+
+def _check_not_public(name: str, value: str, *, production: bool) -> None:
+    digest = hashlib.sha256(value.encode()).hexdigest()
+    if digest in _RETIRED_DEVELOPMENT_SHA256:
+        raise ValueError(
+            f"{name} is a retired development value that is public in the Git history: "
+            "empty it and run `make env` for a new one"
+        )
+    if production and digest in _TEST_ONLY_SHA256:
+        raise ValueError(f"{name} is a public test-only value and is refused in production")
 
 
 def _is_fernet_key(key: str) -> bool:

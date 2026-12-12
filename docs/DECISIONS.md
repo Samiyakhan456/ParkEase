@@ -251,10 +251,10 @@ reason (spec section 0, item 4). Newest at the bottom of each section.
 
 ### D22. Field encryption (Gate 2)
 - **Decision:** Fernet (`cryptography`) with keys from FIELD_ENCRYPTION_KEY, comma-separated
-  and newest first (MultiFernet): old rows stay readable while a key is rotated. Production
-  refuses a missing key or the development key; development and tests use a fixed development
-  key when none is set. A value that no key can decrypt fails closed with a 500 and an error
-  log, never with wrong data.
+  and newest first (MultiFernet): old rows stay readable while a key is rotated. A missing or
+  malformed key stops the start-up in every environment (until Gate 9c development and tests
+  used a fixed key when none was set; removed by D89). A value that no key can decrypt fails
+  closed with a 500 and an error log, never with wrong data.
 - **Never exposed:** plain values exist only inside the host service. Responses carry masks,
   audit rows carry field names, and logs carry neither (tested).
 
@@ -515,8 +515,8 @@ closes it outside the thread limit.
   (`mock_rfnd_...`) succeed at once; saved-method charges (`mock_chrg_...`, for penalties in
   Gate 7) succeed unless `MOCK_PENALTY_FAIL=1`.
 - **Signature:** `X-Mock-Signature: sha256=<hex HMAC-SHA256 of the raw body>` with
-  `MOCK_WEBHOOK_SECRET`, compared in constant time. Production refuses an empty, short,
-  placeholder or development secret.
+  `MOCK_WEBHOOK_SECRET`, compared in constant time. An empty, short or placeholder secret is
+  refused in every environment, and production also refuses the public test-only one (D89).
 - **Dev gateway:** `POST /dev/mock-gateway/{provider_transaction_id}/complete?outcome=` is
   registered only when `ENV != production` and the provider is mock. It plays the provider's
   payment page: it posts signed webhooks over HTTP to `INTERNAL_API_URL` (the API itself), so
@@ -638,9 +638,9 @@ idempotent. `next_retry_at` is also the queue of refunds to pay.
   defaults). Entry is still only allowed from 15 minutes before the start to the end (QR-R2);
   the 24 hours let a late car out.
 - **Keys:** `QR_SECRETS` (JSON, key id to secret) and `QR_ACTIVE_KID` come from the
-  environment. Empty in development and tests means a fixed development secret. Production
-  refuses to start without the active key, with a secret under 32 characters, or with the
-  development secret. To rotate, add a key and make it active: existing passes keep verifying
+  environment and are required everywhere (D89): the start-up stops without the active key or
+  with a secret under 32 characters, and production also refuses the public test-only secret.
+  To rotate, add a key and make it active: existing passes keep verifying
   under their own key. If a key is removed while passes signed with it are still valid, the
   next `GET /bookings/{id}/qr` signs the pass again with the active key; an old screenshot then
   stops working.
@@ -1186,6 +1186,41 @@ search page's largest paint waiting for the map.
 ### D88. Licence (Gate 9c; owner's choice "MIT")
 The project is under the MIT licence (`LICENSE`). Vendored libraries keep their own licences
 (`frontend/vendor/README.md`).
+
+### D89. No built-in secrets; `make env` generates them (before publishing; owner's request)
+- **Why:** until Gate 9c, `app/core/config.py` held a development value for each of
+  `JWT_SECRET`, `FIELD_ENCRYPTION_KEY`, `MOCK_WEBHOOK_SECRET` and `QR_SECRETS`, used whenever
+  the setting was empty outside production. Gitleaks found the encryption key in the Git
+  history. The other three were a bigger risk: `ENV` defaults to `development`, so a
+  deployment that forgot `ENV=production` would have signed sign-in tokens, QR passes and
+  payment webhooks with values anyone can read in a public repository.
+- **Decision:** the four values are removed. Each secret is required in every environment and
+  checked the same way everywhere: set, at least 32 characters (the encryption key: valid
+  Fernet keys), no `change-me`. A missing or weak secret stops the start-up with a message
+  that names the setting and says how to fix it; no value is ever echoed
+  (`hide_input_in_errors`). The old values stay public in the history, so `config.py` keeps
+  their SHA-256 fingerprints (never the values) and refuses them in every environment.
+- **`make env`** (`scripts/make_env.py`, standard library, Python 3.9+): copies `.env.example`
+  to `.env` when there is none and generates only the secrets that are missing or empty
+  (an empty value, empty quotes or a comment only). Values already set are never changed, so a
+  second run changes nothing. Formats follow their use: JWT and webhook secrets are 48 random
+  bytes in URL-safe base64 (64 characters; HMAC-SHA256 keys); the field key is a Fernet key
+  (32 random bytes, URL-safe base64); `QR_SECRETS` is JSON with one 64-character secret under
+  `QR_ACTIVE_KID` (default `k1`), in single quotes so Docker Compose and pydantic-settings read
+  it alike. The file is written through a new 0600 file and a rename, and an existing `.env`
+  is set back to 0600; only setting names are printed. `make up`, `make worker`,
+  `make makemigrations` and `make loadtest` run it first, so `make up && make seed` still
+  works from a clean clone (spec 21.3). CI runs it before the migrations.
+- **Tests:** `tests/fixed_secrets.py` holds fixed test-only values (readable phrases, the
+  Fernet key the base64 of a 32-byte sentence), which `tests/conftest.py` imports before
+  anything imports the app (`app/main.py` builds the app at import time); they go into
+  `os.environ`, so the worker started as a separate process and the CLI tests get them too.
+  They are public, so production refuses them (fingerprints again).
+- **Changing a key:** host bank and identity numbers encrypted under a key that is no longer
+  listed cannot be read (a 500, D22): a development database seeded under the old built-in key
+  must be emptied and seeded again (`docker compose down -v`, `make up`, `make seed`,
+  `make demo`). A new `JWT_SECRET` signs everyone out and voids pending one-time codes; a new
+  QR secret voids issued passes until they are fetched again (D54).
 
 ## Frontend (decided with the owner)
 

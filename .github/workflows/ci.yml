@@ -53,6 +53,10 @@ jobs:
         run: mypy
       - name: Module boundaries
         run: lint-imports
+      # No secret is built in (DECISIONS D89): a .env with fresh secrets for this run only,
+      # never printed. The tests use their own fixed test-only values (tests/fixed_secrets.py).
+      - name: Secrets for this run
+        run: python scripts/make_env.py
       - name: Migrations
         run: alembic upgrade head
       - name: Tests

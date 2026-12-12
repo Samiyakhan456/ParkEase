@@ -42,8 +42,16 @@ checkout under your home folder, which is all Colima shares) and, for tests and 
 Python 3.12.
 
 ```bash
+make env         # once: .env with your own secrets (`make up` also runs it)
 make up          # db, redis, mailpit, api and worker; the API migrates the database on start
 ```
+
+`make env` copies `.env.example` to `.env` (readable and writable by you only) and generates
+the four required secrets: `JWT_SECRET`, `FIELD_ENCRYPTION_KEY`, `MOCK_WEBHOOK_SECRET` and
+`QR_SECRETS`. Nothing is built in, so the API and worker refuse to start without them. It
+fills only secrets that are empty, never changes one that is set, and prints setting names,
+never values, so running it again (as `make up` does each time) changes nothing. To set one
+by hand, see the comments in `.env.example`. `.env` is ignored by Git: keep it to yourself.
 
 - Site and API: http://localhost:8000 (if port 8000 is taken: `API_PORT=8001 make up`)
 - API docs (Swagger UI): http://localhost:8000/docs
@@ -467,7 +475,7 @@ scripts/         seed.py and seed_activity.py (make seed), demo.py (make demo),
 
 | Check | Result (Gate 9c) |
 |---|---|
-| Tests | 1,094 passed, none skipped (Gate 9b: 1,069, Gate 8b: 1,042, Gate 8a: 997, Gate 7: 899, Gate 6: 846, Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37); about 1,060 s with coverage |
+| Tests | **Latest verified result: 1,166 passed, none skipped** (`make check`, 11 December 2026, after the built-in secrets were removed, D89; about 1,040 s with coverage). Earlier: Gate 9c: 1,094 (about 1,060 s), Gate 9b: 1,069, Gate 8b: 1,042, Gate 8a: 997, Gate 7: 899, Gate 6: 846, Gate 5: 743, Gate 4: 674, Gate 3: 514, Gate 2: 387, Gate 1: 202, Gate 0: 37 |
 | Coverage (`app/`) | 98% (Gate 9c's changes in `app/`: the public configuration 100%, the identity service 99%, the worker 98%. The seed and demo scripts run in their integration tests but are outside `app/`, so outside this figure. Gate 8b's new code: after-commit hooks, the worker's metrics server, the outbox and periodic jobs 100%, Redis client 99%, worker 98%, locks 96%, hot zones 93%, the pass copy 91%: the uncovered lines handle Redis failing between two commands of one operation, an unreadable cached pass, and the worker's shutdown, which runs in a subprocess the coverage does not follow) |
 | Reviews (spec 8.11) | only the driver of a completed booking reviews it, once (two racing submissions make one); ratings recomputed with each review, hide and restore; 8 reviews of one listing arriving at the same moment all counted; host rating weighted by review count; first names only in public |
 | Disputes and earnings (spec 8.12, 8.15) | an open dispute holds the host's earnings and keeps them out of payouts; resolving with a refund pays it once and releases the rest; rejecting releases it all; disputes close 7 days after the end; one active per booking (racing openers make one) |
@@ -494,7 +502,7 @@ scripts/         seed.py and seed_activity.py (make seed), demo.py (make demo),
 | Lint, format, mypy strict (`app/` and the scripts), import contracts (3), `alembic check` | all pass |
 | Seed (Gate 3, activity Gate 9c) | 10,000 listings (about 9,550 live) in under 2 s; a second run adds nothing. With the activity (D84): about 50 drivers and four weeks replayed through the services in about 11 s on the development stack, bookings in every status, with their payments, ledger entries, passes, scans, late fees, refunds, reviews, three disputes, a review report, weekly payouts and risk flags; no email or text sent; a second run adds nothing |
 | Pages | search and listing pages checked in the in-app browser at 1280 px and 360 px: no horizontal scroll, no console errors (so nothing blocked by the CSP), keyboard reachable with visible focus (Gate 3); Gate 4: the booking panel (live quotes, free-period suggestions, validation messages, monthly bookings) and the search time window at 1280 px and 360 px with no horizontal scroll and no console errors; the panel's fields keyboard reachable with a visible focus outline. Gate 5: signed out, "Reserve and pay" led to log in, then a new account, then back to the listing with the same choices; checkout paid (booking confirmed through the webhook) and a simulated failure (space released); log out; a wrong password; form errors; at 1280 px and 360 px with no horizontal scroll; focus order skip link, header, back link, Pay, Simulate, footer, each with a visible outline. Gate 6: after paying, checkout showed the pass, and its QR image decoded (jsQR and the browser's BarcodeDetector) to exactly the pass token; My bookings listed both bookings and opened and closed the pass dialog by keyboard, focus returning to its button; at 360 px the header fits with the bookings icon. The scanner (1280, 375 and 360 px): a wrong key refused; the camera loop with a test video stream, through BarcodeDetector and through jsQR, granted an entry and did not resend a pass held in view; pasted passes (garbage, forged, entry, exit, a second exit: "already left"); override shown to a driver as "Log in as host", then done as the host with a reason; a revoked key returned the scanner to sign-in; the only console error was the deliberate wrong key's 401. Gate 7 (a driver with seven late exits: fees charged, one failed with a retry time, one waived): the bell's count on every page; the Notifications page newest first with unread rows marked, opening one marks it read and follows its link, "Mark all as read" clears the list and the bell, and Back shows the current state (a stale cached answer was found here and fixed, D65); My bookings shows each fee as charged, still due with the next attempt's time, or waived; at 1280 px and 360 px with no horizontal scroll (the header's Log out pill wrapped at 360 px and was fixed); the console showed two 401 answers from earlier page loads and no other errors. Gate 8a (a driver with five bookings at one listing, its host, payouts and a resolved problem report): My bookings at 1280 px offers "Rate your stay" and "Report a problem" where they apply; both forms refuse empty input, send, redraw the card with its note ("You rated this stay 5 out of 5", the report's state) and move the focus to it; Escape and Cancel close them. The listing page shows the rating, the star bars and the reviews. The host's earnings page shows figures that add up (₹600 paid, −₹58 fee, −₹20 refund, ₹522 earned; ₹270 on hold; ₹162 paid out), reloads when the period changes, and tells a driver "This page is for hosts". All three at 1280 px and 360 px with no horizontal scroll (the earnings table's phone cards ran a booking's title, dates and status together; fixed). Console: 401 answers from earlier page loads and the driver's expected 403 only. Gate 9c (spec 15.7), scripted in Chrome against the seeded development stack: all 41 pages (public, driver, host, admin, scanner) at 360 px with no horizontal scroll; every visible link, button and field reached by Tab (the FAQ with its answers open); no failed request or console error; the same pages loaded with Redis stopped (`/readyz` degraded) with the same result. The reset page's "needs the link" message is expected without a token. `docs/DEMO.md` followed end to end in the in-app browser: booking and payment, cancel with the refund shown, a late exit charged ₹150, a refused late-fee charge leaving the exit in place, and the host and admin views |
-| `make up` + `make seed` + `make demo` + `make check` from a clean copy (fresh virtualenv and volumes) | pass (Gate 9c): the files to be committed, exported to a new folder with `.env` copied from `.env.example`, started with fresh volumes (migrated to 0014 on start). `make seed` made 10,000 listings (9,556 live) and replayed the activity in about 12 s: 237 bookings in every status, 90 reviews, three disputes (open, under review, resolved), one reported review, 33 payouts with this week's run recorded, and flags from all four seeded risk rules; 12 bookings were refused for want of a space and listed. No notification or email was made, and the restarted worker paid nothing again. `make demo` set the typed password (the demo driver then signed in) and parked the car 40 minutes past its booking. No traceback, 5xx answer, email address, token, password or key in the API, worker or seed output. The copy's fresh virtualenv ran `make check`: 1,094 passed. (Gate 8b: the load test against a clean copy, 0 errors, p95 search 30.2 ms; it found D80.) The API ran on port 8001: 8000 is taken by another project on this Mac |
+| `make up` + `make seed` + `make demo` + `make check` from a clean copy (fresh virtualenv and volumes) | pass. Latest (D89, 11 December 2026): the files to be committed, exported to a new folder with no `.env` and no virtualenv. `make up` ran `make env` (four secrets generated, `.env` mode 600; a second `make env` and `make up` changed nothing), then `make seed` (10,000 listings, 237 bookings, 91 reviews, three disputes, four risk flags, 33 payouts) and `make demo`. Under the new secrets, sign-in, the host and admin pages that decrypt bank details, a payment confirmed by signed webhook and a signed QR pass all worked; no secret, traceback or 5xx answer in the logs. The full `make check` (1,166 passed) ran on the same files in the main checkout. Gate 9c: the files to be committed, exported to a new folder with `.env` copied from `.env.example`, started with fresh volumes (migrated to 0014 on start). `make seed` made 10,000 listings (9,556 live) and replayed the activity in about 12 s: 237 bookings in every status, 90 reviews, three disputes (open, under review, resolved), one reported review, 33 payouts with this week's run recorded, and flags from all four seeded risk rules; 12 bookings were refused for want of a space and listed. No notification or email was made, and the restarted worker paid nothing again. `make demo` set the typed password (the demo driver then signed in) and parked the car 40 minutes past its booking. No traceback, 5xx answer, email address, token, password or key in the API, worker or seed output. The copy's fresh virtualenv ran `make check`: 1,094 passed. (Gate 8b: the load test against a clean copy, 0 errors, p95 search 30.2 ms; it found D80.) The API ran on port 8001: 8000 is taken by another project on this Mac |
 | CI | workflow written; not yet run on GitHub (no remote) |
 
 **Lighthouse** (spec 15.7; Lighthouse 13.8.0 in Chrome, its default mobile emulation, against
@@ -570,6 +578,26 @@ run found a real fault: 28 of 870 `booking.created` events failed once in the ri
 before their retry succeeded, because the risk flag upsert could not match its partial index
 once PostgreSQL planned it generically; the dispute and payout upserts had the same flaw. All
 three were fixed (D78) and the run above, made after the fix, had no failed event.
+
+## Security notes
+
+- **Secrets** (D89): none in the repository. Each copy gets its own from `make env`; a
+  deployment sets its own with `ENV=production`. Every environment refuses to start with a
+  secret that is missing, shorter than 32 characters or a placeholder, and the error names
+  the setting without showing a value. Production also refuses the fixed test-only values of
+  `tests/fixed_secrets.py`. Development values built in until Gate 9c remain in the Git
+  history; the app refuses them everywhere.
+- **Sign-in:** passwords hashed with Argon2id; 15-minute access tokens; the refresh token only
+  in an HttpOnly, SameSite=Lax cookie, rotated on each use, with reuse detection. Refresh,
+  reset and scanner keys are stored as SHA-256 hashes. Permissions come from one role matrix.
+- **Sensitive data:** bank and identity numbers encrypted with Fernet keys that can be rotated,
+  returned only masked; verification documents are never served statically.
+- **Signatures:** QR passes and the payment webhooks are HMAC-SHA256 signed and compared in
+  constant time; QR keys can be rotated (D54).
+- **Requests:** rate limits on sign-in, sign-up, codes, search, uploads and scans; a Content
+  Security Policy with no inline scripts; uploads checked by content, size-capped and renamed.
+- **Records:** admin and money actions are written to audit logs; logs never hold tokens,
+  codes, passwords, QR secrets, bank references or identity documents.
 
 ## Known limitations
 

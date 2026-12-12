@@ -29,6 +29,7 @@ files = [
     "scripts/seed_activity.py",
     "scripts/demo.py",
     "scripts/bench_search.py",
+    "scripts/make_env.py",
 ]
 # Scripts import each other as `scripts.seed`: name modules from the project root (Gate 9c).
 explicit_package_bases = true
