@@ -39,6 +39,7 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 | Load test (50 users, 70/20/10; writes test drivers, scanners, bookings) | as for the benchmark, then `make loadtest` (pass the same `API_PORT`) |
 | Prometheus (scrapes api and worker) | `docker compose --profile observability up -d prometheus`, http://127.0.0.1:9090 |
 | Worker in the foreground | `make worker` |
+| Demo deployment (Vercel pages, Render API + worker + database; D91) | `vercel.json`, `render.yaml`, `scripts/render_start.sh`; push to `main` and both redeploy |
 
 Tests need `make services` running (db, redis, mailpit). They use the database
 `parkease_test` (created and migrated automatically, emptied before each test that uses it) and

@@ -28,6 +28,7 @@ files = [
     "scripts/seed.py",
     "scripts/seed_activity.py",
     "scripts/demo.py",
+    "scripts/deploy_seeded.py",
     "scripts/bench_search.py",
     "scripts/make_env.py",
 ]

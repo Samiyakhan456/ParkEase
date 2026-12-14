@@ -19,7 +19,7 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
 COPY frontend ./frontend
-COPY scripts/seed.py scripts/seed_activity.py scripts/demo.py ./scripts/
+COPY scripts/seed.py scripts/seed_activity.py scripts/demo.py scripts/deploy_seeded.py scripts/render_start.sh ./scripts/
 
 USER parkease
 EXPOSE 8000

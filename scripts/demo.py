@@ -13,6 +13,7 @@ The worker must not run meanwhile (`make demo` stops and restarts it), as for `m
 
 import argparse
 import getpass
+import os
 import sys
 import uuid
 from collections.abc import Callable, Sequence
@@ -174,10 +175,20 @@ def run(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="python -m scripts.demo",
         description="Set the demo password and park the demo driver's car past its booking.",
-    ).parse_args(argv)
+    )
+    parser.add_argument(
+        "--password-from-env",
+        action="store_true",
+        help="read the password from DEMO_PASSWORD instead of asking (a deployment's start "
+        "script, where nobody can type it; D91)",
+    )
+    args = parser.parse_args(argv)
+    if args.password_from_env:
+        password = os.environ.get("DEMO_PASSWORD", "")
+        return run(get_settings(), prompt=lambda _question: password)
     return run(get_settings())
 
 

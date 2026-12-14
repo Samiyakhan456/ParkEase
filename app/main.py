@@ -71,6 +71,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for directory in (settings.storage_dir, settings.private_storage_dir):
             directory.mkdir(parents=True, exist_ok=True)
         log.info("api.started", env=settings.env, version=__version__)
+        if settings.is_production and settings.mock_gateway_enabled:
+            log.warning("api.demo_payments_on", provider=settings.payment_provider)
         yield
         engine.dispose()
         if redis_client is not None:
@@ -136,7 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(earnings_router, tags=["earnings"])
     api.include_router(risk_router, tags=["risk"])
     api.include_router(admin_router, tags=["admin"])
-    if settings.mock_gateway_enabled:  # development and tests only (spec 11.2)
+    if settings.mock_gateway_enabled:  # development, tests, or DEMO_PAYMENTS (D91)
         api.include_router(mock_gateway_router, tags=["development"])
     api.include_router(public_config_router)
     app.include_router(api)

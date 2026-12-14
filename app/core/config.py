@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -60,6 +60,17 @@ class Settings(BaseSettings):
     # Optional: empty runs without Redis (caches bypassed, /readyz reports "degraded").
     redis_url: str = ""
     frontend_dir: Path = PROJECT_ROOT / "frontend"
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg_driver(cls, value: str) -> str:
+        """Hosts such as Render give `postgres://` or `postgresql://` addresses; SQLAlchemy
+        needs the psycopg 3 driver named (D91)."""
+        for scheme in ("postgres://", "postgresql://"):
+            if value.startswith(scheme):
+                return "postgresql+psycopg://" + value[len(scheme) :]
+        return value
+
     # When set, GET /metrics requires "Authorization: Bearer <token>". In production without a
     # token, /metrics is not served at all.
     metrics_token: str = ""
@@ -91,6 +102,10 @@ class Settings(BaseSettings):
     mock_webhook_secret: str = ""
     mock_penalty_fail: bool = False  # the mock refuses saved-method charges (penalties, Gate 7)
     mock_payout_fail: bool = False  # the mock payout provider refuses transfers (Gate 8)
+    # A public demo deployment (D91): lets the mock provider's checkout run under
+    # ENV=production, where it is otherwise off. Only the mock provider exists, so no real
+    # money can move; every other production check stays on.
+    demo_payments: bool = False
     # Where the API reaches itself: the mock gateway posts its signed webhooks here.
     internal_api_url: str = "http://127.0.0.1:8000"
 
@@ -209,8 +224,9 @@ class Settings(BaseSettings):
 
     @property
     def mock_gateway_enabled(self) -> bool:
-        """The dev-only mock gateway endpoints (spec 11.2)."""
-        return not self.is_production and self.payment_provider == "mock"
+        """The mock gateway endpoints (spec 11.2): development and tests, or a production
+        demo that switched DEMO_PAYMENTS on (D91)."""
+        return self.payment_provider == "mock" and (not self.is_production or self.demo_payments)
 
 
 _HOW_TO_SET = (

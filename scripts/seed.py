@@ -385,6 +385,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--days", type=int, default=28, help="days of activity to replay")
     parser.add_argument("--drivers", type=int, default=50)
     parser.add_argument("--no-activity", action="store_true", help="hosts and listings only")
+    parser.add_argument(
+        "--hide-scanner-key",
+        action="store_true",
+        help="do not print the demo gate's scanner key (a deployment, whose logs must hold no "
+        "secrets; the host makes a key on host/gates.html instead; D91)",
+    )
     args = parser.parse_args(argv)
     settings = get_settings()
     engine = make_engine(settings.database_url)
@@ -432,7 +438,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             "Refused while replaying (expected now and then): "
             + ", ".join(f"{reason} {count}" for reason, count in sorted(activity.refused.items()))
         )
-    if activity.scanner_key:
+    if activity.scanner_key and args.hide_scanner_key:
+        print("Scanner key for the demo gate: not shown (make one on host/gates.html).")
+    elif activity.scanner_key:
         print(
             "Scanner key for the demo gate (shown once; the scanner page asks for it): "
             + activity.scanner_key

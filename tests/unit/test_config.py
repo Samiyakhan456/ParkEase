@@ -269,3 +269,59 @@ def test_example_env_file_leaves_every_secret_empty_D89() -> None:
         if re.match(r"^[A-Z0-9_]+=", line)
     )
     assert {name: values[name] for name in SECRET_NAMES} == dict.fromkeys(SECRET_NAMES, "")
+
+
+# ---------- A demo deployment (D91) ----------
+
+
+def test_production_demo_payments_switch_turns_on_only_the_mock_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_valid_secrets(monkeypatch, "production")
+    assert not Settings(_env_file=None).mock_gateway_enabled  # type: ignore[call-arg]
+    monkeypatch.setenv("DEMO_PAYMENTS", "true")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.is_production
+    assert settings.mock_gateway_enabled
+
+
+def test_production_still_refuses_weak_secrets_with_demo_payments_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_valid_secrets(monkeypatch, "production")
+    monkeypatch.setenv("DEMO_PAYMENTS", "true")
+    monkeypatch.setenv("JWT_SECRET", TEST_JWT_SECRET)
+    with pytest.raises(ValidationError, match="JWT_SECRET"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "postgres://u:p@host:5432/db",
+        "postgresql://u:p@host:5432/db",
+        "postgresql+psycopg://u:p@host:5432/db",
+    ],
+)
+def test_database_url_from_a_host_gets_the_psycopg_driver(
+    monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    _set_valid_secrets(monkeypatch, "production")
+    monkeypatch.setenv("DATABASE_URL", given)
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.database_url == "postgresql+psycopg://u:p@host:5432/db"
+
+
+def test_vercel_sends_the_same_page_headers_as_the_api() -> None:
+    """vercel.json repeats the site's CSP and headers for the pages Vercel serves itself."""
+    from app.core.security_headers import _COMMON_HEADERS, SITE_CSP
+
+    root = Path(__file__).resolve().parents[2]
+    vercel = json.loads((root / "vercel.json").read_text())
+    (rule,) = vercel["headers"]
+    headers = {item["key"]: item["value"] for item in rule["headers"]}
+    assert headers["Content-Security-Policy"] == SITE_CSP
+    for name, value in _COMMON_HEADERS.items():
+        assert headers[name] == value
+    assert headers["Cache-Control"] == "no-cache"  # D81
+    assert rule["source"] == "/((?!api/|media/).*)"  # API answers keep their own headers

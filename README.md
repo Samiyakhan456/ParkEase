@@ -106,6 +106,22 @@ make down    # stop the stack (your data is kept)
 [technical specification](ParkEase_Technical_Specification.md), the
 [design decisions](docs/DECISIONS.md) and the [requirements traceability](docs/TRACEABILITY.md).
 
+## Deployment (demo)
+
+The live demo runs on free plans (decision D91):
+
+- **Vercel** serves the pages in `frontend/` (`vercel.json`) and forwards `/api` and `/media`
+  to the API, so the site works from one address.
+- **Render** runs the API, the worker and PostgreSQL with PostGIS from `render.yaml`. One web
+  service applies the migrations, starts the API, seeds the demo data on its first start, and
+  runs the worker beside it (`scripts/render_start.sh`). Render generates every secret; the
+  only value typed by hand is `DEMO_PASSWORD`, the password of the three demo accounts.
+- `DEMO_PAYMENTS=true` keeps the mock checkout on in production. No real money can move.
+- Free-plan limits: the API sleeps after 15 idle minutes, so the first visit after a quiet
+  spell takes about a minute. Uploaded photos are lost when the service restarts. Email and
+  SMS are not delivered. The free database expires 30 days after it was created unless it is
+  upgraded.
+
 ## Important notes
 
 - **Payments are simulated.** ParkEase uses a mock payment provider and a mock payout provider.
