@@ -2,6 +2,10 @@
 
 **Find a parking space, book it in advance, and drive in with a QR pass.**
 
+**Live demo:** [parkease-nu-vert.vercel.app](https://parkease-nu-vert.vercel.app). It runs on
+free plans, so the first visit after a quiet spell can take about a minute while the API wakes
+up. Payments are simulated: no real money moves.
+
 ParkEase is a parking marketplace with built-in gate access. Drivers find parking on a map,
 book a time slot and pay online. Hosts list their spaces and get paid, and a guard at the gate
 checks drivers in and out by scanning a signed QR code.
@@ -108,7 +112,8 @@ make down    # stop the stack (your data is kept)
 
 ## Deployment (demo)
 
-The live demo runs on free plans (decision D91):
+The live demo, [parkease-nu-vert.vercel.app](https://parkease-nu-vert.vercel.app), runs on
+free plans (decision D91):
 
 - **Vercel** serves the pages in `frontend/` (`vercel.json`) and forwards `/api` and `/media`
   to the API, so the site works from one address.
