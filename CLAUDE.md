@@ -19,6 +19,7 @@ requirement ID to code and tests in `docs/TRACEABILITY.md`.
 |---|---|
 | Create `.env` and fill in its empty secrets (never changes a set one, prints no value, mode 600) | `make env` (`make up`, `make worker`, `make makemigrations` and `make loadtest` run it first) |
 | Start everything (db, redis, mailpit, api, worker) | `make up` (API on http://localhost:8000, or `API_PORT=8001 make up`) |
+| Open the API to other devices on the same network (db, redis, Mailpit stay local) | `API_BIND=0.0.0.0 make up`, then `http://<Mac's IP>:<port>`; plain `make up` closes it again |
 | Stop | `make down` |
 | Logs | `make logs` |
 | Only db + redis (for tests) | `make services` |

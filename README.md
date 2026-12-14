@@ -92,7 +92,9 @@ make demo    # asks for one password for the three demo accounts
 
 The demo accounts are `demo.driver@parkease.test`, `demo.host@parkease.test` and
 `demo.admin@parkease.test`, with the password you chose at `make demo`. If port 8000 is
-taken, use `API_PORT=8001 make up`.
+taken, use `API_PORT=8001 make up`. To open the app from another device on the same Wi-Fi, start
+it with `API_BIND=0.0.0.0 make up` and browse to `http://<this computer's IP>:8000` (plain HTTP:
+the camera and "use my location" work only on the computer running it).
 
 ```bash
 make venv    # once: a virtual environment with the development tools
