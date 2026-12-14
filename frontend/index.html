@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/place-field.css">
   <link rel="stylesheet" href="css/pages/landing.css">
 
   <script type="module" src="js/pages/landing.js"></script>
@@ -76,14 +77,72 @@
           <span class="hero__title-line">in seconds</span>
         </h1>
         <p class="hero__subtitle">Near you, when you need it</p>
-        <div class="hero__actions">
-          <!-- Works as a plain in-page link without JavaScript; landing.js adds the car departure. -->
-          <a class="cta" href="#how-it-works" data-hero-cta>
-            <span>Let’s get started</span>
-            <svg class="cta__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <path d="M4 12h15m-5.5-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </a>
+        <!-- Find parking / Host a space (F12). Choosing a place only fills the box; Find
+             parking drives the car out of its bay and opens the search page. Without
+             JavaScript the form is a plain GET to search.html?q=. -->
+        <div class="hero-card" data-hero-card>
+          <div class="hero-card__tabs" role="tablist" aria-label="What would you like to do?">
+            <button class="hero-card__tab" type="button" role="tab" id="tab-park" aria-selected="true" aria-controls="panel-park" data-tab>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M5 16.5V11l1.6-4.2A1.8 1.8 0 0 1 8.3 5.6h7.4a1.8 1.8 0 0 1 1.7 1.2L19 11v5.5M5 16.5h14M5 16.5V19M19 16.5V19M5 11h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="8" cy="13.8" r="1" fill="currentColor"/>
+                <circle cx="16" cy="13.8" r="1" fill="currentColor"/>
+              </svg>
+              Find parking
+            </button>
+            <button class="hero-card__tab" type="button" role="tab" id="tab-host" aria-selected="false" aria-controls="panel-host" tabindex="-1" data-tab>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M3.5 11 12 4l8.5 7M6 9.5V20h12V9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M10 20v-5.5h4V20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+              </svg>
+              Host a space
+            </button>
+          </div>
+
+          <form class="hero-card__panel" id="panel-park" role="tabpanel" aria-labelledby="tab-park" action="search.html" method="get" novalidate data-park-form>
+            <label class="hero-card__label" for="hero-q">Where do you need parking?</label>
+            <div class="where">
+              <svg class="where__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                <circle cx="12" cy="10" r="2.3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              </svg>
+              <input class="where__input" id="hero-q" name="q" type="text"
+                     placeholder="Area, landmark or pincode" autocomplete="off" enterkeyhint="go"
+                     maxlength="100" spellcheck="false"
+                     role="combobox" aria-autocomplete="list" aria-expanded="false"
+                     aria-controls="hero-suggestions" aria-describedby="hero-message">
+              <ul class="suggestions" id="hero-suggestions" role="listbox" aria-label="Suggested places" hidden data-suggestions></ul>
+            </div>
+            <button class="where__locate" type="button" data-locate>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+                <path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              Use my current location
+            </button>
+            <p class="place-message" id="hero-message" aria-live="polite" data-place-message></p>
+            <button class="cta hero-card__submit" type="submit" data-hero-cta>
+              <span>Find parking</span>
+              <svg class="cta__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 12h15m-5.5-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </form>
+
+          <div class="hero-card__panel" id="panel-host" role="tabpanel" aria-labelledby="tab-host" hidden>
+            <p class="hero-card__label">Earn from a space you are not using</p>
+            <ul class="hero-card__points" role="list">
+              <li>List an open, covered or underground space</li>
+              <li>Set your own prices and opening hours</li>
+              <li>Drivers pay before they arrive; you get paid out</li>
+            </ul>
+            <a class="cta hero-card__submit" href="host/dashboard.html">
+              <span>Start hosting</span>
+              <svg class="cta__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 12h15m-5.5-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+          </div>
         </div>
       </div>
 
@@ -486,21 +545,92 @@
       </div>
     </section>
 
-    <!-- Find-nearby band (spec §15.3 item 7). In place of the spec's night-street photo:
-         the deep blue of the owner's sky photos, with the hero's cloud banks drifting along
-         the bottom. A plain GET form: it opens the search page with ?q=. -->
-    <section class="nearby" id="find-nearby" aria-labelledby="nearby-title">
+    <!-- Why ParkEase (F12): what the product does, nothing claimed that it does not. -->
+    <section class="why" id="why" aria-labelledby="why-title">
+      <div class="why__inner">
+        <p class="section-label">Why ParkEase</p>
+        <h2 class="section-title" id="why-title">Parking, sorted before you leave</h2>
+        <ul class="why__list" role="list">
+          <li class="why__item">
+            <span class="why__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M12 3 5 6v5.5c0 4.4 3 7.8 7 9.5 4-1.7 7-5.1 7-9.5V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8.8 12 2.2 2.2 4.3-4.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3 class="why__title">A space that is really yours</h3>
+            <p class="why__text">Your booking holds the space for your time, so nobody else can take it.</p>
+          </li>
+          <li class="why__item">
+            <span class="why__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5zM14 18.5V20M20 14v1.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </span>
+            <h3 class="why__title">In and out with a QR pass</h3>
+            <p class="why__text">Show your pass at the gate on the way in and on the way out.</p>
+          </li>
+          <li class="why__item">
+            <span class="why__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="6" width="18" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3 10.5h18M7 15h3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </span>
+            <h3 class="why__title">Clear prices, paid online</h3>
+            <p class="why__text">See the price before you book and pay in the app, by the hour, day or month.</p>
+          </li>
+          <li class="why__item">
+            <span class="why__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 8v4.5l3 1.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </span>
+            <h3 class="why__title">Plans change, that is fine</h3>
+            <p class="why__text">Cancel from My bookings and see your refund before you confirm.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Host a space (F12): the host side, with the steps the host pages really have. -->
+    <section class="host" id="host-a-space" aria-labelledby="host-title">
+      <div class="host__inner">
+        <div class="host__copy">
+          <p class="section-label section-label--start">Host a space</p>
+          <h2 class="section-title" id="host-title">Earn from your empty space</h2>
+          <p class="section-lead">A driveway you do not use in the day, a building basement, an open lot: list it on ParkEase and drivers book and pay before they arrive.</p>
+          <a class="cta host__cta" href="host/dashboard.html">
+            <span>Start hosting</span>
+            <svg class="cta__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M4 12h15m-5.5-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+        </div>
+        <ol class="host__steps" role="list">
+          <li class="host__step">
+            <span class="host__number" aria-hidden="true">1</span>
+            <div><h3 class="host__title">Get verified</h3><p class="host__text">Add your details and a document; our team checks them.</p></div>
+          </li>
+          <li class="host__step">
+            <span class="host__number" aria-hidden="true">2</span>
+            <div><h3 class="host__title">List your space</h3><p class="host__text">Pin it on the map, add photos, prices and opening hours.</p></div>
+          </li>
+          <li class="host__step">
+            <span class="host__number" aria-hidden="true">3</span>
+            <div><h3 class="host__title">Let drivers in</h3><p class="host__text">A guard scans each driver's QR pass at your gate.</p></div>
+          </li>
+          <li class="host__step">
+            <span class="host__number" aria-hidden="true">4</span>
+            <div><h3 class="host__title">Get paid</h3><p class="host__text">Follow your earnings and payouts on your host pages.</p></div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Closing band (spec 15.3 item 7): the deep-blue sky with the hero's cloud banks, and
+         the two ways in. Searching happens in the hero, so this band has no second box. -->
+    <section class="nearby" id="get-started" aria-labelledby="nearby-title">
       <div class="nearby__sky" aria-hidden="true">
         <div class="nearby__clouds"></div>
       </div>
       <div class="nearby__inner">
-        <h2 class="nearby__title" id="nearby-title">Find your nearest parking</h2>
+        <h2 class="nearby__title" id="nearby-title">Ready when you are</h2>
         <p class="nearby__lead">Safe, signed-in, pay-before-you-park</p>
-        <form class="nearby__form" action="search.html" method="get" role="search" aria-labelledby="nearby-title">
-          <label class="visually-hidden" for="nearby-q">Pincode or landmark</label>
-          <input class="nearby__input" id="nearby-q" name="q" type="search" placeholder="Enter pincode or landmark" enterkeyhint="search" required>
-          <button class="outline-button" type="submit">Submit</button>
-        </form>
+        <div class="nearby__actions">
+          <a class="nearby__button nearby__button--solid" href="#main" data-to-search>Find parking</a>
+          <a class="outline-button nearby__button" href="host/dashboard.html">Host a space</a>
+        </div>
       </div>
     </section>
   </main>

@@ -1,0 +1,154 @@
+/* The "Where?" box shared by the landing page and the search page (js/place-field.js):
+   a large filled field with a pin, suggestions below it, "Use my current location" and a
+   message line. Self-contained: the landing page does not load app.css. */
+
+.where {
+  position: relative;
+}
+
+.where__icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 22px;
+  height: 22px;
+  color: var(--color-accent);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.where__input {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 var(--space-4) 0 46px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: #eef2f6;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 1rem;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.where__input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 0.85;
+}
+
+.where__input:hover {
+  border-color: rgb(var(--color-text-rgb) / 0.22);
+}
+
+.where__input:focus {
+  border-color: var(--color-accent);
+  outline: none;
+  background: var(--color-surface);
+  box-shadow: 0 0 0 3px rgb(var(--color-accent-rgb) / 0.18);
+}
+
+.where__locate {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  margin-top: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.where__locate svg {
+  width: 18px;
+  height: 18px;
+}
+
+.where__locate:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.where__locate[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: progress;
+}
+
+.place-message {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.place-message:empty {
+  display: none;
+}
+
+.place-message.field__message--error {
+  color: #b42318;
+  font-weight: 600;
+}
+
+/* ---------- Suggestions ---------- */
+.suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 30;
+  max-height: min(340px, 50vh);
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: 0 16px 40px rgb(var(--color-text-rgb) / 0.16);
+  text-align: left;
+}
+
+.suggestion {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.suggestion:hover,
+.suggestion[aria-selected="true"] {
+  background: rgb(var(--color-accent-rgb) / 0.09);
+}
+
+.suggestion__name {
+  color: var(--color-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.suggestion__detail {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.suggestion--lookup {
+  margin-top: 4px;
+  border-top: 1px solid var(--color-line);
+  border-radius: 0 0 10px 10px;
+}
+
+.suggestion--lookup:first-child {
+  margin-top: 0;
+  border-top: 0;
+  border-radius: 10px;
+}
+
+.suggestion--lookup .suggestion__name {
+  color: var(--color-accent);
+}

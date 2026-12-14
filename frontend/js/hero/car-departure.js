@@ -36,6 +36,7 @@ const reachRight = sprite.width - anchorInSprite; // anchor to the car's rear ex
  */
 export function createCarDeparture({ scene, car, body, headlights }) {
   let departure = null;
+  let running = [];
 
   /** Metres the car must drive until its rear is past the scene's left edge. */
   function exitDistance() {
@@ -101,6 +102,7 @@ export function createCarDeparture({ scene, car, body, headlights }) {
       ),
     ];
 
+    running = animations;
     departure = Promise.all(animations.map((animation) => animation.finished)).then(() => {
       car.classList.add('is-departed'); // the bay stays empty
       animations.forEach((animation) => animation.cancel());
@@ -108,5 +110,13 @@ export function createCarDeparture({ scene, car, body, headlights }) {
     return departure;
   }
 
-  return { play };
+  /** Park the car again (the page came back from the browser's back-forward cache). */
+  function reset() {
+    running.forEach((animation) => animation.cancel());
+    running = [];
+    car.classList.remove('is-departed');
+    departure = null;
+  }
+
+  return { play, reset };
 }

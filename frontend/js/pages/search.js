@@ -13,6 +13,7 @@ import {
 } from '../format.js';
 import { initLayout } from '../layout.js';
 import { circleBounds, clusterGroup, createMap, placePin, pricePin } from '../map.js';
+import { CURRENT_LOCATION, createPlaceField, findArea, takePassedLocation } from '../place-field.js';
 import { addHours, formatPeriod, fromLocalValue, toLocalValue } from '../time.js';
 
 initLayout({ current: 'search' });
@@ -39,7 +40,6 @@ const FALLBACK_CONFIG = {
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 // Phones and small tablets: one view at a time, the panel opens over the results.
 const compact = window.matchMedia('(max-width: 899px)');
-const SUGGEST_DELAY_MS = 200;
 const VIEWS = ['list', 'map'];
 
 const $ = (selector) => document.querySelector(selector);
@@ -768,12 +768,17 @@ function searchArea() {
   runSearch();
 }
 
-// ---------- Place search and location ----------
+// ---------- Where? (js/place-field.js) and Find parking ----------
+// Choosing a suggestion or the current location only fills the box; Find parking searches.
 
-function setPlaceMessage(text, isError = false) {
-  dom.placeMessage.textContent = text;
-  dom.placeMessage.classList.toggle('field__message--error', isError);
-}
+const field = createPlaceField({
+  input: dom.placeInput,
+  list: dom.suggestions,
+  message: dom.placeMessage,
+  locate: dom.locate,
+  lookupEnabled: () => state.config.place_search_enabled,
+});
+const setPlaceMessage = field.setMessage;
 
 function searchNear(point, { label = '', fromLocation = false } = {}) {
   state.mode = 'nearby';
@@ -786,9 +791,16 @@ function searchNear(point, { label = '', fromLocation = false } = {}) {
 
 function choosePlace(place) {
   dom.placeChoices.hidden = true;
-  dom.placeInput.value = place.name;
+  field.fill({ kind: 'place', ...place });
   setPlaceMessage(`Showing parking near ${place.label}`);
   searchNear({ latitude: place.latitude, longitude: place.longitude }, { label: place.name });
+}
+
+function searchHere({ latitude, longitude }) {
+  dom.placeChoices.hidden = true;
+  field.fill({ kind: 'location', name: CURRENT_LOCATION, label: CURRENT_LOCATION, latitude, longitude });
+  setPlaceMessage('Showing parking near you.');
+  searchNear({ latitude, longitude }, { fromLocation: true });
 }
 
 function showChoices(places) {
@@ -831,167 +843,42 @@ async function lookUpPlace(query) {
   }
 }
 
-// ---------- Where? suggestions: areas with parking (D90), then "Search for ..." ----------
-
-const suggest = { items: [], active: -1, timer: 0, controller: null };
-
-function typedQuery() {
-  return dom.placeInput.value.trim().replace(/\s+/g, ' ');
-}
-
-function closeSuggestions() {
-  window.clearTimeout(suggest.timer);
-  if (suggest.controller) suggest.controller.abort();
-  suggest.controller = null;
-  suggest.items = [];
-  suggest.active = -1;
-  dom.suggestions.hidden = true;
-  dom.suggestions.replaceChildren();
-  dom.placeInput.setAttribute('aria-expanded', 'false');
-  dom.placeInput.removeAttribute('aria-activedescendant');
-}
-
-function suggestionOption(entry, index) {
-  const option = element('li', `suggestion suggestion--${entry.kind}`);
-  option.id = `place-suggestion-${index}`;
-  option.setAttribute('role', 'option');
-  option.setAttribute('aria-selected', 'false');
-  if (entry.kind === 'area') {
-    option.append(
-      element('span', 'suggestion__name', entry.place.label),
-      element('span', 'suggestion__detail', `${plural(entry.place.spaces, 'space')} on ParkEase`),
-    );
-  } else {
-    option.append(
-      element('span', 'suggestion__name', `Search for “${entry.query}”`),
-      element('span', 'suggestion__detail', 'Any area, landmark or pincode'),
-    );
+// Typed text: an area with parking named so, else the place lookup. True when searched.
+async function searchTyped(query) {
+  const area = await findArea(query);
+  if (area) {
+    choosePlace(area);
+    return true;
   }
-  option.addEventListener('mousedown', (event) => event.preventDefault()); // keep the focus
-  option.addEventListener('click', () => pickSuggestion(index));
-  return option;
+  return lookUpPlace(query);
 }
 
-function showSuggestions(places, query) {
-  suggest.items = places.map((place) => ({ kind: 'area', place }));
-  if (state.config.place_search_enabled) suggest.items.push({ kind: 'lookup', query });
-  suggest.active = -1;
-  dom.suggestions.replaceChildren(...suggest.items.map(suggestionOption));
-  const open = suggest.items.length > 0 && document.activeElement === dom.placeInput;
-  dom.suggestions.hidden = !open;
-  dom.placeInput.setAttribute('aria-expanded', String(open));
-  dom.placeInput.removeAttribute('aria-activedescendant');
-}
-
-async function loadSuggestions(query) {
-  if (suggest.controller) suggest.controller.abort();
-  const controller = new AbortController();
-  suggest.controller = controller;
-  try {
-    const page = await apiGet('/search/areas', { q: query }, { signal: controller.signal });
-    if (controller !== suggest.controller || typedQuery() !== query) return;
-    showSuggestions(page.items, query);
-  } catch (error) {
-    if (error.name === 'AbortError' || controller !== suggest.controller) return;
-    showSuggestions([], query); // suggestions failed: still offer the place lookup
-  }
-}
-
-function highlight(index) {
-  suggest.active = index;
-  [...dom.suggestions.children].forEach((option, i) => {
-    option.setAttribute('aria-selected', String(i === index));
-  });
-  const option = dom.suggestions.children[index];
-  if (option) {
-    dom.placeInput.setAttribute('aria-activedescendant', option.id);
-    option.scrollIntoView({ block: 'nearest' });
-  } else {
-    dom.placeInput.removeAttribute('aria-activedescendant');
-  }
-}
-
-function pickSuggestion(index) {
-  const entry = suggest.items[index];
-  closeSuggestions();
-  if (!entry) return;
-  if (entry.kind === 'area') {
-    choosePlace(entry.place);
-    finishFind();
-  } else {
-    findParking();
-  }
-}
-
-dom.placeInput.addEventListener('input', () => {
-  window.clearTimeout(suggest.timer);
-  setPlaceMessage('');
-  const query = typedQuery();
-  if (query.length < 2) {
-    closeSuggestions();
-    return;
-  }
-  suggest.timer = window.setTimeout(() => loadSuggestions(query), SUGGEST_DELAY_MS);
-});
-
-dom.placeInput.addEventListener('keydown', (event) => {
-  const count = suggest.items.length;
-  if (dom.suggestions.hidden || count === 0) return;
-  if (event.key === 'ArrowDown') {
-    event.preventDefault();
-    highlight((suggest.active + 1) % count);
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault();
-    highlight(suggest.active <= 0 ? count - 1 : suggest.active - 1);
-  } else if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation(); // closes the list, not the phone's search panel
-    closeSuggestions();
-  } else if (event.key === 'Enter' && suggest.active >= 0) {
-    event.preventDefault();
-    pickSuggestion(suggest.active);
-  }
-});
-
-dom.placeInput.addEventListener('blur', closeSuggestions);
-
-// ---------- Find parking ----------
-
-// An area with parking named exactly as typed, else null.
-async function exactArea(query) {
-  try {
-    const page = await apiGet('/search/areas', { q: query });
-    const wanted = query.toLowerCase();
-    return page.items.find((place) => place.name.toLowerCase() === wanted
-      || place.label.toLowerCase() === wanted) || null;
-  } catch {
-    return null; // fall back to the place lookup
-  }
-}
-
-// Applies the panel: a typed place is found (an area with parking, else the place lookup);
-// the type and time have applied already, but are checked again here.
+// Applies the panel: what the Where? box holds, and the type and time (which have applied
+// already as they changed, but are checked again here).
 async function findParking() {
-  closeSuggestions();
+  field.close();
   if (!readFilters()) {
     dom.finder.querySelector('[aria-invalid="true"]')?.focus();
     return;
   }
-  const query = typedQuery();
-  const current = state.mode === 'nearby' && !state.fromLocation ? state.placeLabel : '';
-  if (query === '' || query === current) {
-    runSearch();
-    finishFind();
-    return;
+  const chosen = field.chosen();
+  if (chosen && chosen.kind === 'location') {
+    searchHere(chosen);
+  } else if (chosen) {
+    choosePlace(chosen);
+  } else {
+    const query = field.typed();
+    const current = state.mode === 'nearby' && !state.fromLocation ? state.placeLabel : '';
+    if (query === '' || query === current) {
+      runSearch();
+    } else if (query.length < 2) {
+      setPlaceMessage('Type at least 2 characters.', true);
+      dom.placeInput.focus();
+      return;
+    } else if (!(await searchTyped(query))) {
+      return;
+    }
   }
-  if (query.length < 2) {
-    setPlaceMessage('Type at least 2 characters.', true);
-    dom.placeInput.focus();
-    return;
-  }
-  const area = await exactArea(query);
-  if (area) choosePlace(area);
-  else if (!(await lookUpPlace(query))) return;
   finishFind();
 }
 
@@ -1023,28 +910,6 @@ document.getElementById('finder').addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && compact.matches && document.body.dataset.finder === 'open') {
     setFinder(false);
   }
-});
-
-dom.locate.addEventListener('click', () => {
-  if (!('geolocation' in navigator)) {
-    setPlaceMessage('This browser cannot share your location. Search for a place instead.', true);
-    return;
-  }
-  setPlaceMessage('Finding your location…');
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      setPlaceMessage('Showing parking near you.');
-      dom.placeChoices.hidden = true;
-      const { latitude, longitude } = position.coords;
-      searchNear({ latitude, longitude }, { fromLocation: true });
-    },
-    (error) => {
-      setPlaceMessage(error.code === error.PERMISSION_DENIED
-        ? 'Location access is off. Allow it in your browser settings, or search for a place.'
-        : 'We could not find your location. Search for a place instead.', true);
-    },
-    { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
-  );
 });
 
 // ---------- List or map ----------
@@ -1102,16 +967,22 @@ async function start() {
   syncForm();
   dom.placeInput.value = state.placeLabel || query;
   setView(state.view);
+  // "Use my current location" on the landing page hands the position over (never in the URL).
+  const here = !state.point && state.mode !== 'bbox' ? takePassedLocation() : null;
   // Phones start on the search panel unless the address already holds a search.
-  setFinder(!(state.point || state.mode === 'bbox' || query), { focus: false });
+  setFinder(!(state.point || state.mode === 'bbox' || query || here), { focus: false });
   initMap();
+  if (here) {
+    searchHere(here);
+    return;
+  }
   if (state.mode === 'bbox') {
     const { min_lat, min_lng, max_lat, max_lng } = state.box;
     quietly(() => map.fitBounds([[min_lat, min_lng], [max_lat, max_lng]], { animate: false }));
     runSearch();
     return;
   }
-  if (!state.point && query && await lookUpPlace(query)) return;
+  if (!state.point && query && await searchTyped(query)) return;
   if (!state.point) {
     state.point = { latitude: state.config.map.center_latitude, longitude: state.config.map.center_longitude };
   }

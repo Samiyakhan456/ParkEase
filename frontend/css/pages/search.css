@@ -91,8 +91,7 @@
   font-size: 1.05rem;
 }
 
-/* Large, filled fields, as in ride apps. */
-.where__input,
+/* Large, filled fields, as in ride apps (the Where? box: css/place-field.css). */
 .when__input {
   min-height: 56px;
   border-color: transparent;
@@ -101,100 +100,13 @@
   font-size: 1rem;
 }
 
-.where__input:hover,
 .when__input:hover {
   border-color: var(--color-field-border);
 }
 
-.where__input:focus,
 .when__input:focus {
   border-color: var(--color-accent);
   background: var(--color-surface);
-}
-
-/* ---------- Where? with suggestions ---------- */
-.where {
-  position: relative;
-}
-
-.where__icon {
-  position: absolute;
-  top: 50%;
-  left: 14px;
-  width: 22px;
-  height: 22px;
-  color: var(--color-accent);
-  translate: 0 -50%;
-  pointer-events: none;
-}
-
-.where__input {
-  padding-left: 46px;
-}
-
-.where__locate {
-  margin-top: var(--space-1);
-}
-
-.where__locate svg {
-  width: 18px;
-  height: 18px;
-}
-
-.suggestions {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  left: 0;
-  z-index: 30;
-  max-height: min(340px, 50vh);
-  margin: 0;
-  padding: 6px;
-  overflow-y: auto;
-  list-style: none;
-  border: 1px solid var(--color-line);
-  border-radius: 14px;
-  background: var(--color-surface);
-  box-shadow: 0 16px 40px rgb(var(--color-text-rgb) / 0.16);
-}
-
-.suggestion {
-  display: grid;
-  gap: 2px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  cursor: pointer;
-}
-
-.suggestion:hover,
-.suggestion[aria-selected="true"] {
-  background: rgb(var(--color-accent-rgb) / 0.09);
-}
-
-.suggestion__name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.suggestion__detail {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.suggestion--lookup {
-  margin-top: 4px;
-  border-top: 1px solid var(--color-line);
-  border-radius: 0 0 10px 10px;
-}
-
-.suggestion--lookup:first-child {
-  margin-top: 0;
-  border-top: 0;
-  border-radius: 10px;
-}
-
-.suggestion--lookup .suggestion__name {
-  color: var(--color-accent);
 }
 
 /* After a place lookup: the other places it found. */

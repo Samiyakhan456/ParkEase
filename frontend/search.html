@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/components.css">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/place-field.css">
   <link rel="stylesheet" href="css/pages/search.css">
 
   <script src="vendor/leaflet/leaflet.js" defer></script>
@@ -48,21 +49,21 @@
               <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
               <circle cx="12" cy="10" r="2.3" fill="none" stroke="currentColor" stroke-width="1.8"/>
             </svg>
-            <input class="input where__input" id="place-q" name="q" type="text"
+            <input class="where__input" id="place-q" name="q" type="text"
                    placeholder="Area, landmark or pincode" autocomplete="off" enterkeyhint="search"
                    maxlength="100" spellcheck="false"
                    role="combobox" aria-autocomplete="list" aria-expanded="false"
                    aria-controls="place-suggestions" aria-describedby="place-message">
             <ul class="suggestions" id="place-suggestions" role="listbox" aria-label="Suggested places" hidden data-suggestions></ul>
           </div>
-          <button class="text-button where__locate" type="button" data-locate>
+          <button class="where__locate" type="button" data-locate>
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
               <path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
             </svg>
-            Use my location
+            Use my current location
           </button>
-          <p class="field__message" id="place-message" data-place-message aria-live="polite"></p>
+          <p class="place-message" id="place-message" data-place-message aria-live="polite"></p>
           <div class="place-choices" data-place-choices hidden>
             <p class="place-choices__title">Not this place? Pick another:</p>
             <ul class="place-choices__list" role="list" data-place-list></ul>

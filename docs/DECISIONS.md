@@ -1499,9 +1499,9 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
   types, so no "driveway" or "garage"), **When?** (Arrive and Leave, India time), then
   **Find parking**. Large filled fields (56 px), one type at a time; a link carrying several
   types (from the old page) is still searched as sent.
-- **What applies when:** a chosen suggestion, a type, a time and every filter apply at once;
-  typed text applies on Find parking (an exact area name, else the place lookup). So the list
-  and the map always show what the panel says.
+- **What applies when:** a type, a time and every filter apply at once. The place applies only
+  on Find parking (changed by F12): a chosen suggestion or "Use my current location" fills the
+  Where? box, and typed text is matched to an area name, else the place lookup.
 - **List | Map toggle above the results, on every screen size:** one view at a time. Both
   views draw the same search (one request, one set of results), so switching loads nothing
   and keeps the filters; the view is kept in the address (`view=map`). The map has its own
@@ -1512,3 +1512,30 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
   one-line trip summary: place, type, time); after a search it closes and the results take the
   screen under the summary and the compact toggle; the map fills the rest. Escape or the close
   button returns to the results with the focus on the summary.
+
+### F12. Landing page: Find parking / Host a space card, place on Find parking only (owner's request; choices "Same on both", "Play it on Find parking")
+- **Hero card** in place of "Let's get started": two tabs, **Find parking** (a Where? box with
+  the area suggestions of D90 and "Use my current location", then a Find parking button) and
+  **Host a space** (three points and "Start hosting", to `host/dashboard.html`). Tabs follow
+  the ARIA tab pattern (arrow keys move between them).
+- **The place applies only on Find parking**, here and on the search page: choosing a
+  suggestion or the current location only fills the box. Find parking plays the car's
+  departure (skipped for reduced motion; the page moves on after 1.3 s even if the car is
+  still driving) and opens `search.html` with `lat`, `lng` and `place`; typed text that is not
+  an area name goes as `?q=` and the search page looks it up (and offers other matches). The
+  type, time and filters are chosen on the search page. Without JavaScript the card is a plain
+  GET form to `search.html?q=`.
+- **Current location:** asked only when the person presses the button. Denied, unavailable or
+  an insecure address (a plain-http LAN address) each show a message in the card and nothing
+  else changes. The position is never put in an address (history, logs): the landing page keeps
+  it in this tab's `sessionStorage` for up to five minutes and opens `search.html?near=me`,
+  which takes it once and searches near it. The shared code is `js/place-field.js` and
+  `css/place-field.css`, used by both pages.
+- **New sections**, in the light theme: **Why ParkEase** (four cards: a guaranteed space, QR
+  entry and exit, prices shown and paid online, cancelling with the refund shown first) and
+  **Host a space** (copy, Start hosting, four steps the host pages really have). Only things
+  the product does are claimed; no figures or testimonials.
+- **Closing band:** the deep-blue sky band keeps its look but now holds "Find parking" (back
+  to the hero card, focused) and "Host a space" buttons instead of a second search box.
+- **Phones:** the card sits under the headline and above the car, full width; the new sections
+  become one column with icon-beside-text cards.

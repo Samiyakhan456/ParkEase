@@ -15,7 +15,9 @@
   isolation: isolate;
   min-height: 100vh;
   min-height: 100svh;
-  overflow: hidden;
+  /* Not clipped here: the scene clips itself, and the Where? suggestions may reach below
+     the hero, over the next section (z-index). Phones clip below, where the sky reaches up. */
+  z-index: 2;
   background: var(--color-bg);
 }
 
@@ -24,7 +26,7 @@
   z-index: 1;
   max-width: var(--page-max);
   margin-inline: auto;
-  padding: calc(var(--header-height) + clamp(40px, 11svh, 150px)) var(--gutter) var(--space-8);
+  padding: calc(var(--header-height) + clamp(28px, 7svh, 110px)) var(--gutter) var(--space-7);
 }
 
 .hero__title {
@@ -66,8 +68,99 @@
   text-transform: uppercase;
 }
 
-.hero__actions {
-  margin-top: clamp(var(--space-6), 4svh, var(--space-7));
+/* ---------- Hero card: Find parking / Host a space (F12) ---------- */
+.hero-card {
+  width: min(100%, 430px);
+  margin-top: clamp(var(--space-5), 3.5svh, var(--space-6));
+  padding: var(--space-2) var(--space-5) var(--space-5);
+  border: 1px solid rgb(255 255 255 / 0.7);
+  border-radius: 20px;
+  background: rgb(255 255 255 / 0.94);
+  box-shadow: 0 2px 4px rgb(12 35 64 / 0.06), 0 22px 50px rgb(12 35 64 / 0.16);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.hero-card__tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-inline: calc(-1 * var(--space-3));
+  border-bottom: 1px solid var(--color-line);
+}
+
+.hero-card__tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 52px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hero-card__tab svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.hero-card__tab:hover {
+  color: var(--color-text);
+}
+
+.hero-card__tab[aria-selected="true"] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.hero-card__panel {
+  padding-top: var(--space-4);
+}
+
+.hero-card__label {
+  display: block;
+  margin-bottom: var(--space-3);
+  color: var(--color-text);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.hero-card__points {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-muted);
+}
+
+.hero-card__points li {
+  position: relative;
+  padding-left: var(--space-5);
+}
+
+.hero-card__points li::before {
+  content: "";
+  position: absolute;
+  top: 0.45em;
+  left: 2px;
+  width: 9px;
+  height: 5px;
+  border-bottom: 2px solid var(--color-accent);
+  border-left: 2px solid var(--color-accent);
+  rotate: -45deg;
+}
+
+.hero-card__submit {
+  justify-content: center;
+  width: 100%;
+  margin-top: var(--space-4);
 }
 
 /* ---------- Scene ---------- */
@@ -645,6 +738,7 @@
   .hero {
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
 
   .hero__inner {
@@ -954,32 +1048,6 @@
   font-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
 }
 
-.nearby__form {
-  display: flex;
-  justify-content: center;
-  gap: var(--space-3);
-  margin-top: clamp(var(--space-5), 4svh, var(--space-6));
-}
-
-.nearby__input {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 400px;
-  height: 52px;
-  padding: 0 var(--space-5);
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  background: #fff;
-  box-shadow: 0 8px 24px rgb(4 18 40 / 0.25);
-  color: var(--color-text);
-  font: inherit;
-}
-
-.nearby__input::placeholder {
-  color: var(--color-text-muted);
-  opacity: 1;
-}
-
 /* The page's blue focus ring would vanish on this blue band: white here. */
 .nearby :focus-visible {
   outline-color: #fff;
@@ -1017,13 +1085,219 @@
   transform: scale(0.98);
 }
 
+.nearby__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: clamp(var(--space-5), 4svh, var(--space-6));
+}
+
+.nearby__button {
+  min-width: 200px;
+}
+
+/* Solid white: the main way in. */
+.nearby__button--solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 52px;
+  padding: 0 var(--space-6);
+  border-radius: var(--radius-pill);
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(4 18 40 / 0.25);
+  color: var(--color-accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+
+.nearby__button--solid:hover {
+  background: #e8f1fb;
+}
+
 @media (max-width: 479px) {
-  .nearby__form {
+  .nearby__actions {
     flex-direction: column;
     align-items: stretch;
   }
+}
 
-  .nearby__input {
-    max-width: none;
+/* ---------- Why ParkEase: four points as cards ---------- */
+.why {
+  padding: clamp(var(--space-7), 9vw, 120px) var(--gutter);
+  text-align: center;
+}
+
+.why__inner {
+  max-width: var(--page-max);
+  margin-inline: auto;
+}
+
+.why__list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-5);
+  margin: clamp(var(--space-6), 5vw, var(--space-8)) 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.why__item {
+  padding: var(--space-6) var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.why__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgb(var(--color-accent-rgb) / 0.1);
+  color: var(--color-accent);
+}
+
+.why__icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.why__title {
+  margin-top: var(--space-4);
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.why__text {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  line-height: 1.6;
+}
+
+@media (max-width: 1023px) {
+  .why__list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------- Host a space: copy and CTA beside four steps ---------- */
+.host {
+  padding: clamp(var(--space-7), 8vw, 110px) var(--gutter);
+  border-top: 1px solid var(--color-line);
+  background: linear-gradient(180deg, #eaf2fa, var(--color-bg));
+}
+
+.host__inner {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: center;
+  gap: clamp(var(--space-6), 6vw, var(--space-9));
+  max-width: var(--page-max);
+  margin-inline: auto;
+}
+
+.section-label--start {
+  justify-content: flex-start;
+}
+
+.section-label--start::before {
+  display: none;
+}
+
+.host__copy .section-lead {
+  margin-inline: 0;
+}
+
+.host__cta {
+  margin-top: var(--space-6);
+}
+
+.host__steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.host__step {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.host__number {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: 700;
+}
+
+.host__title {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.host__text {
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+  line-height: 1.55;
+}
+
+@media (max-width: 899px) {
+  .host__inner {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- Phones: tighter cards, one column ---------- */
+@media (max-width: 599px) {
+  .why__list,
+  .host__steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  .why__item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--space-4);
+    padding: var(--space-5) var(--space-4);
+  }
+
+  .why__icon {
+    grid-row: span 2;
+  }
+
+  .why__title {
+    margin-top: 0;
+  }
+
+  .host__step {
+    padding: var(--space-4);
+  }
+
+  .host__cta {
+    justify-content: center;
+    width: 100%;
   }
 }
