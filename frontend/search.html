@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Find parking | ParkEase</title>
-  <meta name="description" content="Find parking near you on a map: compare prices, distance and features, then pick a space.">
+  <meta name="description" content="Find parking: say where, what type and when, then compare spaces in a list or on a map.">
   <meta name="theme-color" content="#f5f8fb">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -23,69 +23,196 @@
   <script src="vendor/markercluster/leaflet.markercluster.js" defer></script>
   <script type="module" src="js/pages/search.js"></script>
 </head>
-<body class="app-page app-page--search" data-view="list">
+<body class="app-page app-page--search" data-view="list" data-finder="closed">
   <a class="skip-link" href="#results-title">Skip to results</a>
   <div class="site-header-slot" data-site-header></div>
 
   <main id="main" class="search">
-    <section class="search__panel" aria-label="Search" data-panel>
-      <form class="place-search" role="search" data-place-form>
-        <label class="field__label" for="place-q">Where do you need parking?</label>
-        <div class="place-search__row">
-          <input class="input place-search__input" id="place-q" name="q" type="search"
-                 placeholder="Area, landmark or pincode" autocomplete="off" enterkeyhint="search"
-                 maxlength="100" aria-describedby="place-message">
-          <button class="icon-button place-search__submit" type="submit" aria-label="Search this place">
+    <!-- The search panel: where, what type, when, then Find parking. On phones it opens over
+         the results from the trip summary. -->
+    <section class="search__panel" id="finder" aria-labelledby="finder-title" data-panel>
+      <div class="finder__head">
+        <h1 class="finder__title" id="finder-title" tabindex="-1">Find parking</h1>
+        <button class="icon-button finder__close" type="button" aria-label="Back to results" data-finder-close>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <form class="finder" role="search" aria-label="Find parking" novalidate data-finder>
+        <div class="finder__step">
+          <label class="finder__label" for="place-q">Where?</label>
+          <div class="where" data-where>
+            <svg class="where__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+              <circle cx="12" cy="10" r="2.3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+            <input class="input where__input" id="place-q" name="q" type="text"
+                   placeholder="Area, landmark or pincode" autocomplete="off" enterkeyhint="search"
+                   maxlength="100" spellcheck="false"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false"
+                   aria-controls="place-suggestions" aria-describedby="place-message">
+            <ul class="suggestions" id="place-suggestions" role="listbox" aria-label="Suggested places" hidden data-suggestions></ul>
+          </div>
+          <button class="text-button where__locate" type="button" data-locate>
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
-              <path d="m15.5 15.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+            Use my location
+          </button>
+          <p class="field__message" id="place-message" data-place-message aria-live="polite"></p>
+          <div class="place-choices" data-place-choices hidden>
+            <p class="place-choices__title">Not this place? Pick another:</p>
+            <ul class="place-choices__list" role="list" data-place-list></ul>
+          </div>
+        </div>
+
+        <fieldset class="finder__step">
+          <legend class="finder__label">What type of parking?</legend>
+          <div class="type-options" data-type-options>
+            <label class="type-option">
+              <input type="radio" name="parking_type" value="" checked>
+              <span class="type-option__box">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+                  <path d="M10 16.5v-9h3a2.6 2.6 0 0 1 0 5.2h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Any
+              </span>
+            </label>
+            <label class="type-option">
+              <input type="radio" name="parking_type" value="OPEN">
+              <span class="type-option__box">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <circle cx="12" cy="10" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+                  <path d="M12 2.5v1.8M12 15.7v1.8M4.5 10h1.8M17.7 10h1.8M6.7 4.7 8 6M16 14l1.3 1.3M6.7 15.3 8 14M16 6l1.3-1.3M3 21h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                Open
+              </span>
+            </label>
+            <label class="type-option">
+              <input type="radio" name="parking_type" value="COVERED">
+              <span class="type-option__box">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M3 10.5 12 4l9 6.5M5.5 9v11.5M18.5 9v11.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M8.5 18.5v-2.6l1.2-3h4.6l1.2 3v2.6zM8.5 16h7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                </svg>
+                Covered
+              </span>
+            </label>
+            <label class="type-option">
+              <input type="radio" name="parking_type" value="UNDERGROUND">
+              <span class="type-option__box">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M3 8h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                  <path d="M12 3v3M12 11.5v8m-3.2-3.2L12 19.5l3.2-3.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Underground
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="finder__step" aria-describedby="when-hint when-message">
+          <legend class="finder__label">When?</legend>
+          <div class="when">
+            <div class="when__row">
+              <span class="when__dot" aria-hidden="true"></span>
+              <label class="when__label" for="when-start">Arrive</label>
+              <input class="input when__input" id="when-start" name="start" type="datetime-local">
+            </div>
+            <div class="when__row">
+              <span class="when__dot when__dot--end" aria-hidden="true"></span>
+              <label class="when__label" for="when-end">Leave</label>
+              <input class="input when__input" id="when-end" name="end" type="datetime-local">
+            </div>
+          </div>
+          <p class="finder__hint" id="when-hint">India time. Leave empty to see every space, booked or not.</p>
+          <p class="field__message field__message--error" id="when-message" data-when-message></p>
+        </fieldset>
+
+        <button class="button finder__submit" type="submit" data-find>Find parking</button>
+      </form>
+    </section>
+
+    <section class="search__results" aria-label="Results">
+      <!-- Phones: what is being searched, in one line; opens the search panel. -->
+      <button class="trip" type="button" aria-controls="finder" aria-expanded="false" data-trip>
+        <svg class="trip__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="m15.5 15.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <span class="trip__text">
+          <span class="trip__where" data-trip-where>Where?</span>
+          <span class="trip__detail" data-trip-detail>Any type · Any time</span>
+        </span>
+        <span class="trip__edit" aria-hidden="true">Edit</span>
+      </button>
+
+      <div class="results-bar">
+        <div class="view-toggle" role="group" aria-label="Show results as">
+          <button class="view-toggle__option" type="button" aria-pressed="true" data-view-option="list">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M9 6.5h11M9 12h11M9 17.5h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <circle cx="4.75" cy="6.5" r="1.25" fill="currentColor"/>
+              <circle cx="4.75" cy="12" r="1.25" fill="currentColor"/>
+              <circle cx="4.75" cy="17.5" r="1.25" fill="currentColor"/>
+            </svg>
+            List
+          </button>
+          <button class="view-toggle__option" type="button" aria-pressed="false" data-view-option="map">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="m3.5 6.5 5.5-2.5 6 2.5 5.5-2.5v13.5L15 20l-6-2.5-5.5 2.5z M9 4v13.5M15 6.5V20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            </svg>
+            Map
+          </button>
+        </div>
+        <button class="results-bar__filters" type="button" aria-haspopup="dialog" data-filters-open>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 7h10M18 7h2M4 17h2M10 17h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="8" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          Filters <span class="results-bar__count" data-filter-count></span>
+        </button>
+        <h2 class="results__title" id="results-title" tabindex="-1" data-summary aria-live="polite">Finding parking…</h2>
+      </div>
+
+      <div class="results-views">
+        <section class="results" aria-labelledby="results-title" data-list-view>
+          <ul class="results__list" role="list" data-results aria-busy="true"></ul>
+          <div class="results__state" data-state hidden></div>
+          <div class="results__more" data-more hidden>
+            <p class="results__progress" data-progress></p>
+            <button class="button button--secondary" type="button" data-more-button>Show more</button>
+          </div>
+        </section>
+
+        <section class="search__map" aria-label="Map of results" data-map-section>
+          <div class="search__map-canvas" data-map></div>
+          <button class="button search__area" type="button" data-search-area hidden>Search this area</button>
+          <div class="map-more" data-map-more hidden>
+            <span class="map-more__progress" data-map-progress></span>
+            <button class="map-more__button" type="button" data-map-more-button>Show more</button>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- More filters: they apply as they change; Show results closes the sheet. -->
+    <dialog class="form-dialog filters-sheet" aria-labelledby="filters-title" data-filters-dialog>
+      <form class="filters" aria-label="More filters" novalidate data-filters>
+        <div class="form-dialog__bar">
+          <h2 class="form-dialog__title" id="filters-title">Filters</h2>
+          <button class="icon-button form-dialog__close" type="button" aria-label="Close filters" data-filters-close>
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
             </svg>
           </button>
         </div>
-        <p class="field__message" id="place-message" data-place-message aria-live="polite"></p>
-        <div class="place-choices" data-place-choices hidden>
-          <p class="place-choices__title">Not this place? Pick another:</p>
-          <ul class="place-choices__list" role="list" data-place-list></ul>
-        </div>
-        <button class="text-button" type="button" data-locate>
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
-            <path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-          </svg>
-          Use my location
-        </button>
-      </form>
-
-      <form class="filters" data-filters data-open="false" aria-label="Filters">
-        <button class="filters__toggle" type="button" aria-expanded="false" aria-controls="filters-body" data-filters-toggle>
-          Filters <span class="filters__count" data-filter-count></span>
-        </button>
-        <div class="filters__body" id="filters-body">
-          <fieldset class="filters__group" aria-describedby="when-hint when-message">
-            <legend class="field__label">When (India time)</legend>
-            <div class="filters__row filters__row--stack">
-              <div class="field">
-                <label class="filters__sublabel" for="when-start">From</label>
-                <input class="input filters__time" id="when-start" name="start" type="datetime-local">
-              </div>
-              <div class="field">
-                <label class="filters__sublabel" for="when-end">Until</label>
-                <input class="input filters__time" id="when-end" name="end" type="datetime-local">
-              </div>
-            </div>
-            <p class="filters__hint" id="when-hint">Leave empty to see every space, booked or not.</p>
-            <p class="field__message field__message--error" id="when-message" data-when-message></p>
-          </fieldset>
-
-          <fieldset class="filters__group">
-            <legend class="field__label">Type of space</legend>
-            <div class="chips">
-              <label class="chip"><input type="checkbox" name="parking_type" value="OPEN"><span>Open</span></label>
-              <label class="chip"><input type="checkbox" name="parking_type" value="COVERED"><span>Covered</span></label>
-              <label class="chip"><input type="checkbox" name="parking_type" value="UNDERGROUND"><span>Underground</span></label>
-            </div>
-          </fieldset>
-
+        <div class="filters__body">
           <fieldset class="filters__group">
             <legend class="field__label">Features</legend>
             <div class="chips">
@@ -158,30 +285,13 @@
               </select>
             </div>
           </div>
-
-          <button class="text-button" type="reset" data-clear-filters>Clear filters</button>
+        </div>
+        <div class="form-dialog__actions filters__actions">
+          <button class="button button--secondary" type="button" data-clear-filters>Clear filters</button>
+          <button class="button" type="button" data-filters-done>Show results</button>
         </div>
       </form>
-
-      <section class="results" aria-labelledby="results-title">
-        <h1 class="results__title" id="results-title" tabindex="-1" data-summary aria-live="polite">Finding parking…</h1>
-        <ul class="results__list" role="list" data-results aria-busy="true"></ul>
-        <div class="results__state" data-state hidden></div>
-        <div class="results__more" data-more hidden>
-          <p class="results__progress" data-progress></p>
-          <button class="button button--secondary" type="button" data-more-button>Show more</button>
-        </div>
-      </section>
-    </section>
-
-    <section class="search__map" aria-label="Map of results" data-map-section>
-      <div class="search__map-canvas" data-map></div>
-      <button class="button search__area" type="button" data-search-area hidden>Search this area</button>
-    </section>
-
-    <button class="view-switch" type="button" data-view-switch aria-controls="main">
-      <span data-view-label>Show map</span>
-    </button>
+    </dialog>
   </main>
 </body>
 </html>

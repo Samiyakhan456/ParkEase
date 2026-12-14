@@ -27,8 +27,8 @@ specification, with each requirement traced to code and tests.
 ## Key features
 
 **Drivers**
-- Map search by place, pincode, current location or visible map area, showing only spaces
-  free at the chosen time
+- Search by area (suggested as you type), landmark, pincode, current location or visible map
+  area, by type and time, as a list or on a map, showing only spaces free at the chosen time
 - Live price quotes, and a short hold on the space during checkout so nobody else can take it
 - A QR entry pass for every confirmed booking, with booking history
 - Cancellation with the refund shown before you confirm

@@ -32,6 +32,9 @@ from app.modules.geo.geocoding import Geocoder, GeocoderUnavailable
 from app.modules.geo.hot_zones import HotZones
 from app.modules.geo.models import SearchEvent
 from app.modules.geo.schemas import (
+    AreaPage,
+    AreaParams,
+    AreaResult,
     BboxParams,
     HotZone,
     HotZoneList,
@@ -401,6 +404,32 @@ def find_places(
     cache.put_places(key, found)
     log.info("geo.places_looked_up", query_length=len(query), results=len(found))
     return PlacePage(items=[PlaceResult(**place) for place in found])
+
+
+AREA_SUGGESTIONS = 6
+
+
+def suggest_areas(session: Session, params: AreaParams) -> AreaPage:
+    """The search page's "Where?" suggestions as the person types (DECISIONS D90): areas
+    with live parking, from ParkEase's own listings, so no third-party geocoder is asked on
+    every keystroke. The text is never logged."""
+    query = " ".join(params.q.split())
+    if len(query) < 2:
+        raise _invalid("Type at least two characters.")
+    items = []
+    for match in listing_service.suggest_areas(session, query, limit=AREA_SUGGESTIONS):
+        place = ", ".join(part for part in (match.area, match.city) if part)
+        label = f"{place} {match.postcode}" if match.postcode else place
+        items.append(
+            AreaResult(
+                name=match.area,
+                label=label,
+                latitude=match.latitude,
+                longitude=match.longitude,
+                spaces=match.spaces,
+            )
+        )
+    return AreaPage(items=items)
 
 
 # ---------- metrics (spec 20.3, for the admin summary) ----------

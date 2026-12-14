@@ -862,6 +862,74 @@ def spot_ids_within(
     return None if len(ids) > cap else list(ids)
 
 
+@dataclass(frozen=True)
+class AreaMatch:
+    """An area with live listings, for the search page's "Where?" suggestions."""
+
+    area: str
+    city: str | None
+    postcode: str | None  # only when the text was a pincode
+    latitude: float  # the average position of its live listings
+    longitude: float
+    spaces: int  # live listings in the area
+
+
+def _like_prefix(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"{escaped}%"
+
+
+def suggest_areas(session: Session, text: str, *, limit: int) -> list[AreaMatch]:
+    """Areas with live listings (LIST-R2) whose name starts with `text`, has a word starting
+    with it, or whose city starts with it; for digits, whose pincode starts with them. Areas
+    come from a listing's `address_components` ("area", or "locality" as hosts' clients send
+    it); listings without one are found by place lookup instead. Name matches first, then
+    the areas with the most spaces (DECISIONS D90)."""
+    components = ParkingSpot.address_components
+    # One row per live listing; grouped below on these named columns.
+    live = (
+        select(
+            func.coalesce(components["area"].astext, components["locality"].astext).label("area"),
+            components["city"].astext.label("city"),
+            components["postcode"].astext.label("postcode"),
+            func.ST_Y(sql_cast(ParkingSpot.location, PLAIN_GEOMETRY)).label("latitude"),
+            func.ST_X(sql_cast(ParkingSpot.location, PLAIN_GEOMETRY)).label("longitude"),
+        )
+        .where(*_live_conditions(session))
+        .subquery()
+    )
+    area, city = live.c.area, live.c.city
+    pattern = _like_prefix(text)
+    starts = area.ilike(pattern, escape="\\")
+    if text.isdigit():
+        groups: tuple[ColumnElement[Any], ...] = (area, city, live.c.postcode)
+        match: ColumnElement[bool] = live.c.postcode.like(pattern)
+    else:
+        groups = (area, city)
+        match = or_(
+            starts, area.ilike(f"% {pattern}", escape="\\"), city.ilike(pattern, escape="\\")
+        )
+    spaces = func.count().label("spaces")
+    rows = session.execute(
+        select(*groups, spaces, func.avg(live.c.latitude), func.avg(live.c.longitude))
+        .where(area.is_not(None), match)
+        .group_by(*groups)
+        .order_by(starts.desc(), spaces.desc(), area)
+        .limit(limit)
+    ).all()
+    return [
+        AreaMatch(
+            area=row[0],
+            city=row[1],
+            postcode=row[2] if len(groups) == 3 else None,
+            latitude=round(float(row[-2]), 5),
+            longitude=round(float(row[-1]), 5),
+            spaces=int(row[len(groups)]),
+        )
+        for row in rows
+    ]
+
+
 def location_of(session: Session, listing_id: uuid.UUID) -> tuple[float, float] | None:
     """(latitude, longitude) of a listing, or None if it does not exist."""
     row = session.execute(

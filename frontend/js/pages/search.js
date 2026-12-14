@@ -1,6 +1,8 @@
-// search.html: map-first discovery (spec 15.4, GEO-F1..F12).
-// Left: place search, filters and the result list. Right: the map with price pins.
-// The page URL keeps the search (place, filters, time window), so it can be reloaded or
+// search.html: discovery (spec 15.4, GEO-F1..F12), laid out like a ride app.
+// The panel asks Where? (with suggestions of areas that have parking, D90), What type? and
+// When?, then Find parking. The results show as a list or a map (one at a time, switched with
+// the List | Map toggle); both views draw the same search, so a change shows in both.
+// The page URL keeps the search (place, filters, time window, view), so it can be reloaded or
 // shared; a position from "Use my location" is never written to the URL. With a time window
 // (GEO-F10) only spaces free for all of it are listed, and listing links carry the window.
 import { apiGet } from '../api.js';
@@ -11,7 +13,7 @@ import {
 } from '../format.js';
 import { initLayout } from '../layout.js';
 import { circleBounds, clusterGroup, createMap, placePin, pricePin } from '../map.js';
-import { addHours, fromLocalValue, toLocalValue } from '../time.js';
+import { addHours, formatPeriod, fromLocalValue, toLocalValue } from '../time.js';
 
 initLayout({ current: 'search' });
 
@@ -35,17 +37,31 @@ const FALLBACK_CONFIG = {
   place_search_enabled: false,
 };
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+// Phones and small tablets: one view at a time, the panel opens over the results.
+const compact = window.matchMedia('(max-width: 899px)');
+const SUGGEST_DELAY_MS = 200;
+const VIEWS = ['list', 'map'];
 
 const $ = (selector) => document.querySelector(selector);
 const dom = {
-  placeForm: $('[data-place-form]'),
+  finder: $('[data-finder]'),
+  finderClose: $('[data-finder-close]'),
   placeInput: $('#place-q'),
+  suggestions: $('[data-suggestions]'),
   placeMessage: $('[data-place-message]'),
   placeChoices: $('[data-place-choices]'),
   placeList: $('[data-place-list]'),
   locate: $('[data-locate]'),
+  typeOptions: $('[data-type-options]'),
+  trip: $('[data-trip]'),
+  tripWhere: $('[data-trip-where]'),
+  tripDetail: $('[data-trip-detail]'),
+  viewOptions: [...document.querySelectorAll('[data-view-option]')],
   filters: $('[data-filters]'),
-  filtersToggle: $('[data-filters-toggle]'),
+  filtersDialog: $('[data-filters-dialog]'),
+  filtersOpen: $('[data-filters-open]'),
+  filtersClose: $('[data-filters-close]'),
+  filtersDone: $('[data-filters-done]'),
   filterCount: $('[data-filter-count]'),
   priceUnit: $('[data-price-unit]'),
   priceMessage: $('[data-price-message]'),
@@ -64,9 +80,12 @@ const dom = {
   progress: $('[data-progress]'),
   mapCanvas: $('[data-map]'),
   searchArea: $('[data-search-area]'),
-  viewSwitch: $('[data-view-switch]'),
-  viewLabel: $('[data-view-label]'),
+  mapMore: $('[data-map-more]'),
+  mapMoreButton: $('[data-map-more-button]'),
+  mapProgress: $('[data-map-progress]'),
 };
+// "Show more" is in both views: it loads the next page into the list and onto the map.
+const moreButtons = [dom.moreButton, dom.mapMoreButton];
 
 const emptyFilters = () => ({
   parking_type: [], features: [], vehicle_type: '', booking_type: '',
@@ -87,6 +106,7 @@ const state = {
   total: 0,
   controller: null,
   pendingFit: null,
+  view: 'list',
 };
 
 let map;
@@ -132,6 +152,7 @@ function readUrl() {
   };
   const radius = Number(params.get('radius_m'));
   state.radius = RADII.includes(radius) ? radius : defaultRadius();
+  state.view = VIEWS.includes(params.get('view')) ? params.get('view') : 'list';
   const box = BOX_KEYS.map((key) => finiteNumber(params.get(key)));
   const lat = finiteNumber(params.get('lat'));
   const lng = finiteNumber(params.get('lng'));
@@ -170,17 +191,26 @@ function writeUrl() {
     if (f[name] !== '') params.set(name, f[name]);
   }
   if (f.sort !== 'distance') params.set('sort', f.sort);
+  if (state.view !== 'list') params.set('view', state.view);
   const query = params.toString();
   window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname);
 }
 
 // ---------- Filters ----------
 
+// One type is chosen in the panel; an older link may carry several (still searched as sent).
+function typeChoice() {
+  const types = state.filters.parking_type;
+  return types.length <= 1 ? (types[0] || '') : null;
+}
+
 function syncForm() {
   const f = state.filters;
   for (const input of dom.filters.querySelectorAll('input[type="checkbox"]')) {
     input.checked = f[input.name].includes(input.value);
   }
+  const type = typeChoice();
+  for (const input of dom.typeOptions.querySelectorAll('input')) input.checked = input.value === type;
   dom.filters.elements.vehicle_type.value = f.vehicle_type;
   dom.filters.elements.booking_type.value = f.booking_type;
   dom.filters.elements.sort.value = f.sort;
@@ -196,18 +226,41 @@ function syncForm() {
   updateFilterChrome();
 }
 
+// The filters in the Filters sheet (type and time are in the panel).
+function sheetFilterCount() {
+  const f = state.filters;
+  return f.features.length + (f.vehicle_type ? 1 : 0) + (f.booking_type ? 1 : 0)
+    + (f.min_price !== '' || f.max_price !== '' ? 1 : 0)
+    + (state.mode === 'nearby' && state.radius !== defaultRadius() ? 1 : 0);
+}
+
 function activeFilterCount() {
   const f = state.filters;
-  return f.parking_type.length + f.features.length + (f.vehicle_type ? 1 : 0)
-    + (f.booking_type ? 1 : 0) + (f.min_price !== '' || f.max_price !== '' ? 1 : 0)
-    + (f.start ? 1 : 0);
+  return f.parking_type.length + (f.start ? 1 : 0) + sheetFilterCount();
 }
 
 function updateFilterChrome() {
-  const count = activeFilterCount();
+  const count = sheetFilterCount();
   dom.filterCount.textContent = count ? `(${count})` : '';
+  dom.filtersOpen.setAttribute('aria-label', count ? `Filters, ${plural(count, 'filter')} on` : 'Filters');
   dom.priceUnit.textContent = UNITS[state.filters.booking_type] || UNITS.HOURLY;
   dom.radiusField.hidden = state.mode !== 'nearby';
+  updateTrip();
+}
+
+// The phone's one-line summary of the search ("Andheri East" / "Covered · Mon, 14 Dec ...").
+function whereText() {
+  if (state.mode === 'bbox') return 'This map area';
+  if (state.fromLocation) return 'Near you';
+  return state.placeLabel || 'Where?';
+}
+
+function updateTrip() {
+  const f = state.filters;
+  const types = f.parking_type.map((type) => TYPE_LABELS[type]).join(', ') || 'Any type';
+  const when = f.start ? formatPeriod(fromLocalValue(f.start), fromLocalValue(f.end)) : 'Any time';
+  dom.tripWhere.textContent = whereText();
+  dom.tripDetail.textContent = `${types} · ${when}`;
 }
 
 // Returns false (and explains) when the prices cannot be searched.
@@ -269,8 +322,10 @@ function readFilters(changed = null) {
   const form = dom.filters.elements;
   const checked = (name) => [...dom.filters.querySelectorAll(`input[name="${name}"]:checked`)]
     .map((input) => input.value);
+  const type = dom.typeOptions.querySelector('input:checked');
   Object.assign(state.filters, {
-    parking_type: checked('parking_type'),
+    // No option checked: an older link's several types, kept until one is picked.
+    parking_type: type ? (type.value ? [type.value] : []) : state.filters.parking_type,
     features: checked('features'),
     vehicle_type: form.vehicle_type.value,
     booking_type: form.booking_type.value,
@@ -298,19 +353,38 @@ dom.filters.addEventListener('input', (event) => {
   priceTimer = window.setTimeout(onFiltersChanged, 500);
 });
 dom.filters.addEventListener('submit', (event) => event.preventDefault());
-dom.clearFilters.type = 'button';
-dom.clearFilters.addEventListener('click', clearFilters);
+// The panel's type and time apply as they change, like the filters.
+dom.finder.addEventListener('change', (event) => {
+  if (event.target === dom.placeInput) return; // a place applies on choosing or Find parking
+  onFiltersChanged(event.target);
+});
+dom.clearFilters.addEventListener('click', () => clearFilters({ keepTrip: true }));
 
-function clearFilters() {
-  state.filters = emptyFilters();
+// Everything, or (from the Filters sheet) all but the panel's type and time.
+function clearFilters({ keepTrip = false } = {}) {
+  const { parking_type: types, start, end } = state.filters;
+  state.filters = keepTrip ? { ...emptyFilters(), parking_type: types, start, end } : emptyFilters();
+  if (!keepTrip || state.mode === 'nearby') state.radius = defaultRadius();
   syncForm();
   runSearch();
 }
 
-dom.filtersToggle.addEventListener('click', () => {
-  const open = dom.filters.dataset.open !== 'true';
-  dom.filters.dataset.open = String(open);
-  dom.filtersToggle.setAttribute('aria-expanded', String(open));
+// ---------- Filters sheet ----------
+
+dom.filtersOpen.addEventListener('click', () => dom.filtersDialog.showModal());
+for (const button of [dom.filtersClose, dom.filtersDone]) {
+  button.addEventListener('click', () => dom.filtersDialog.close());
+}
+// A click on the backdrop (outside the sheet's box) closes it too.
+dom.filtersDialog.addEventListener('click', (event) => {
+  if (event.target === dom.filtersDialog) dom.filtersDialog.close();
+});
+// Back to the Filters button, unless something else has taken the focus meanwhile.
+dom.filtersDialog.addEventListener('close', () => {
+  const focused = document.activeElement;
+  if (!focused || focused === document.body || dom.filtersDialog.contains(focused)) {
+    dom.filtersOpen.focus();
+  }
 });
 
 // ---------- Search ----------
@@ -362,14 +436,17 @@ async function runSearch({ append = false } = {}) {
     if (error.name === 'AbortError' || controller !== state.controller) return;
     if (append) {
       dom.progress.textContent = error.message; // keep what is loaded; "Show more" retries
+      dom.mapProgress.textContent = error.message;
       return;
     }
     showError(error, () => runSearch());
   } finally {
     if (controller === state.controller) {
       dom.results.setAttribute('aria-busy', 'false');
-      dom.moreButton.removeAttribute('aria-disabled');
-      dom.moreButton.textContent = 'Show more';
+      for (const button of moreButtons) {
+        button.removeAttribute('aria-disabled');
+        button.textContent = 'Show more';
+      }
     }
   }
 }
@@ -494,13 +571,16 @@ function skeletonCard() {
 function showLoading(append) {
   dom.results.setAttribute('aria-busy', 'true');
   if (append) {
-    dom.moreButton.setAttribute('aria-disabled', 'true');
-    dom.moreButton.textContent = 'Loading…';
+    for (const button of moreButtons) {
+      button.setAttribute('aria-disabled', 'true');
+      button.textContent = 'Loading…';
+    }
     return;
   }
   dom.summary.textContent = 'Finding parking…';
   dom.state.hidden = true;
   dom.more.hidden = true;
+  dom.mapMore.hidden = true;
   cards.clear();
   dom.results.replaceChildren(...Array.from({ length: 4 }, skeletonCard));
 }
@@ -514,8 +594,10 @@ function renderResults(fresh, append) {
   if (state.total === 0) showEmpty();
   const remaining = state.total - state.items.length;
   dom.more.hidden = remaining <= 0 || fresh.length === 0;
+  dom.mapMore.hidden = dom.more.hidden;
   dom.progress.textContent = `Showing ${state.items.length.toLocaleString('en-IN')} of ${state.total.toLocaleString('en-IN')}`;
-  if (append && newCards.length) newCards[0].querySelector('a').focus();
+  dom.mapProgress.textContent = `${state.items.length.toLocaleString('en-IN')} of ${state.total.toLocaleString('en-IN')} on the map`;
+  if (append && newCards.length && state.view === 'list') newCards[0].querySelector('a').focus();
 }
 
 function stateButton(label, onClick, secondary = true) {
@@ -527,7 +609,7 @@ function stateButton(label, onClick, secondary = true) {
 
 function showEmpty() {
   const actions = element('div', 'results__actions');
-  if (activeFilterCount()) actions.append(stateButton('Clear filters', clearFilters));
+  if (activeFilterCount()) actions.append(stateButton('Clear filters', () => clearFilters()));
   const wider = RADII.find((r) => r > state.radius);
   if (state.mode === 'nearby' && wider) {
     actions.append(stateButton(`Search within ${formatDistance(wider)}`, () => {
@@ -555,16 +637,19 @@ function showError(error, retry) {
   cluster.clearLayers();
   markers.clear();
   dom.more.hidden = true;
+  dom.mapMore.hidden = true;
   const actions = element('div', 'results__actions');
   actions.append(stateButton('Try again', retry, false));
   dom.state.replaceChildren(element('p', 'results__state-title', error.message), actions);
   dom.state.hidden = false;
 }
 
-dom.moreButton.addEventListener('click', () => {
-  if (dom.moreButton.getAttribute('aria-disabled') === 'true') return;
-  runSearch({ append: true });
-});
+for (const button of moreButtons) {
+  button.addEventListener('click', () => {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    runSearch({ append: true });
+  });
+}
 
 // ---------- Rendering: map ----------
 
@@ -616,7 +701,7 @@ function setActive(id, on) {
 
 function revealCard(id) {
   const card = cards.get(id);
-  if (!card || dom.results.clientHeight === 0) return;
+  if (!card || state.view !== 'list') return; // the list is not on screen
   card.scrollIntoView({ block: 'nearest', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
   card.classList.add('is-flash');
   window.setTimeout(() => card.classList.remove('is-flash'), 1200);
@@ -701,6 +786,7 @@ function searchNear(point, { label = '', fromLocation = false } = {}) {
 
 function choosePlace(place) {
   dom.placeChoices.hidden = true;
+  dom.placeInput.value = place.name;
   setPlaceMessage(`Showing parking near ${place.label}`);
   searchNear({ latitude: place.latitude, longitude: place.longitude }, { label: place.name });
 }
@@ -745,14 +831,198 @@ async function lookUpPlace(query) {
   }
 }
 
-dom.placeForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const query = dom.placeInput.value.trim();
+// ---------- Where? suggestions: areas with parking (D90), then "Search for ..." ----------
+
+const suggest = { items: [], active: -1, timer: 0, controller: null };
+
+function typedQuery() {
+  return dom.placeInput.value.trim().replace(/\s+/g, ' ');
+}
+
+function closeSuggestions() {
+  window.clearTimeout(suggest.timer);
+  if (suggest.controller) suggest.controller.abort();
+  suggest.controller = null;
+  suggest.items = [];
+  suggest.active = -1;
+  dom.suggestions.hidden = true;
+  dom.suggestions.replaceChildren();
+  dom.placeInput.setAttribute('aria-expanded', 'false');
+  dom.placeInput.removeAttribute('aria-activedescendant');
+}
+
+function suggestionOption(entry, index) {
+  const option = element('li', `suggestion suggestion--${entry.kind}`);
+  option.id = `place-suggestion-${index}`;
+  option.setAttribute('role', 'option');
+  option.setAttribute('aria-selected', 'false');
+  if (entry.kind === 'area') {
+    option.append(
+      element('span', 'suggestion__name', entry.place.label),
+      element('span', 'suggestion__detail', `${plural(entry.place.spaces, 'space')} on ParkEase`),
+    );
+  } else {
+    option.append(
+      element('span', 'suggestion__name', `Search for “${entry.query}”`),
+      element('span', 'suggestion__detail', 'Any area, landmark or pincode'),
+    );
+  }
+  option.addEventListener('mousedown', (event) => event.preventDefault()); // keep the focus
+  option.addEventListener('click', () => pickSuggestion(index));
+  return option;
+}
+
+function showSuggestions(places, query) {
+  suggest.items = places.map((place) => ({ kind: 'area', place }));
+  if (state.config.place_search_enabled) suggest.items.push({ kind: 'lookup', query });
+  suggest.active = -1;
+  dom.suggestions.replaceChildren(...suggest.items.map(suggestionOption));
+  const open = suggest.items.length > 0 && document.activeElement === dom.placeInput;
+  dom.suggestions.hidden = !open;
+  dom.placeInput.setAttribute('aria-expanded', String(open));
+  dom.placeInput.removeAttribute('aria-activedescendant');
+}
+
+async function loadSuggestions(query) {
+  if (suggest.controller) suggest.controller.abort();
+  const controller = new AbortController();
+  suggest.controller = controller;
+  try {
+    const page = await apiGet('/search/areas', { q: query }, { signal: controller.signal });
+    if (controller !== suggest.controller || typedQuery() !== query) return;
+    showSuggestions(page.items, query);
+  } catch (error) {
+    if (error.name === 'AbortError' || controller !== suggest.controller) return;
+    showSuggestions([], query); // suggestions failed: still offer the place lookup
+  }
+}
+
+function highlight(index) {
+  suggest.active = index;
+  [...dom.suggestions.children].forEach((option, i) => {
+    option.setAttribute('aria-selected', String(i === index));
+  });
+  const option = dom.suggestions.children[index];
+  if (option) {
+    dom.placeInput.setAttribute('aria-activedescendant', option.id);
+    option.scrollIntoView({ block: 'nearest' });
+  } else {
+    dom.placeInput.removeAttribute('aria-activedescendant');
+  }
+}
+
+function pickSuggestion(index) {
+  const entry = suggest.items[index];
+  closeSuggestions();
+  if (!entry) return;
+  if (entry.kind === 'area') {
+    choosePlace(entry.place);
+    finishFind();
+  } else {
+    findParking();
+  }
+}
+
+dom.placeInput.addEventListener('input', () => {
+  window.clearTimeout(suggest.timer);
+  setPlaceMessage('');
+  const query = typedQuery();
   if (query.length < 2) {
-    setPlaceMessage('Type at least 2 characters.', true);
+    closeSuggestions();
     return;
   }
-  lookUpPlace(query);
+  suggest.timer = window.setTimeout(() => loadSuggestions(query), SUGGEST_DELAY_MS);
+});
+
+dom.placeInput.addEventListener('keydown', (event) => {
+  const count = suggest.items.length;
+  if (dom.suggestions.hidden || count === 0) return;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    highlight((suggest.active + 1) % count);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    highlight(suggest.active <= 0 ? count - 1 : suggest.active - 1);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation(); // closes the list, not the phone's search panel
+    closeSuggestions();
+  } else if (event.key === 'Enter' && suggest.active >= 0) {
+    event.preventDefault();
+    pickSuggestion(suggest.active);
+  }
+});
+
+dom.placeInput.addEventListener('blur', closeSuggestions);
+
+// ---------- Find parking ----------
+
+// An area with parking named exactly as typed, else null.
+async function exactArea(query) {
+  try {
+    const page = await apiGet('/search/areas', { q: query });
+    const wanted = query.toLowerCase();
+    return page.items.find((place) => place.name.toLowerCase() === wanted
+      || place.label.toLowerCase() === wanted) || null;
+  } catch {
+    return null; // fall back to the place lookup
+  }
+}
+
+// Applies the panel: a typed place is found (an area with parking, else the place lookup);
+// the type and time have applied already, but are checked again here.
+async function findParking() {
+  closeSuggestions();
+  if (!readFilters()) {
+    dom.finder.querySelector('[aria-invalid="true"]')?.focus();
+    return;
+  }
+  const query = typedQuery();
+  const current = state.mode === 'nearby' && !state.fromLocation ? state.placeLabel : '';
+  if (query === '' || query === current) {
+    runSearch();
+    finishFind();
+    return;
+  }
+  if (query.length < 2) {
+    setPlaceMessage('Type at least 2 characters.', true);
+    dom.placeInput.focus();
+    return;
+  }
+  const area = await exactArea(query);
+  if (area) choosePlace(area);
+  else if (!(await lookUpPlace(query))) return;
+  finishFind();
+}
+
+dom.finder.addEventListener('submit', (event) => {
+  event.preventDefault();
+  findParking();
+});
+
+// ---------- Phones: the search panel opens over the results ----------
+
+function setFinder(open, { focus = true } = {}) {
+  document.body.dataset.finder = open ? 'open' : 'closed';
+  dom.trip.setAttribute('aria-expanded', String(open));
+  if (!focus || !compact.matches) return;
+  if (open) document.getElementById('finder-title').focus();
+  else dom.trip.focus();
+}
+
+// After a search from the panel: phones go back to the results, which are read out.
+function finishFind() {
+  if (!compact.matches) return;
+  setFinder(false, { focus: false });
+  dom.summary.focus();
+}
+
+dom.trip.addEventListener('click', () => setFinder(true));
+dom.finderClose.addEventListener('click', () => setFinder(false));
+document.getElementById('finder').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && compact.matches && document.body.dataset.finder === 'open') {
+    setFinder(false);
+  }
 });
 
 dom.locate.addEventListener('click', () => {
@@ -777,16 +1047,23 @@ dom.locate.addEventListener('click', () => {
   );
 });
 
-// ---------- Phone layout: list or map ----------
+// ---------- List or map ----------
+// Both views show the same search, so switching keeps the filters and loads nothing.
 
 function setView(view) {
+  state.view = view;
   document.body.dataset.view = view;
-  dom.viewLabel.textContent = view === 'list' ? 'Show map' : 'Show list';
+  for (const option of dom.viewOptions) {
+    option.setAttribute('aria-pressed', String(option.dataset.viewOption === view));
+  }
 }
 
-dom.viewSwitch.addEventListener('click', () => {
-  setView(document.body.dataset.view === 'list' ? 'map' : 'list');
-});
+for (const option of dom.viewOptions) {
+  option.addEventListener('click', () => {
+    setView(option.dataset.viewOption);
+    writeUrl();
+  });
+}
 
 // ---------- Start ----------
 
@@ -824,6 +1101,9 @@ async function start() {
   dom.whenEnd.min = now;
   syncForm();
   dom.placeInput.value = state.placeLabel || query;
+  setView(state.view);
+  // Phones start on the search panel unless the address already holds a search.
+  setFinder(!(state.point || state.mode === 'bbox' || query), { focus: false });
   initMap();
   if (state.mode === 'bbox') {
     const { min_lat, min_lng, max_lat, max_lng } = state.box;

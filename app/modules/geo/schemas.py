@@ -125,6 +125,20 @@ class PlacePage(BaseModel):
     items: list[PlaceResult]
 
 
+class AreaParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    q: Annotated[str, Field(min_length=2, max_length=100, description="What the person has typed")]
+
+
+class AreaResult(PlaceResult):
+    spaces: int = Field(description="Live listings in the area")
+
+
+class AreaPage(BaseModel):
+    items: list[AreaResult]
+
+
 class HotZone(BaseModel):
     geohash: str = Field(description="Precision-6 geohash cell, about 1.2 km by 0.6 km")
     lat: float = Field(description="Centre of the cell")

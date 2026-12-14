@@ -1,5 +1,7 @@
-/* search.html: a fixed-height split view. Panel (place search, filters, results) on the left,
-   the map on the right; on phones one of the two at a time, switched with the floating button. */
+/* search.html: a ride-app layout. The search panel (Where? What type? When? Find parking) on
+   the left; the results on the right, shown as a list or a map with the List | Map toggle.
+   On phones the results fill the screen under a one-line trip summary, and the panel opens
+   over them. Both views stay laid out (only one is visible), so the map keeps its size. */
 
 .app-page--search {
   display: flex;
@@ -13,50 +15,189 @@
   position: relative;
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+  grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
   min-height: 0;
 }
 
+/* ---------- The search panel ---------- */
 .search__panel {
   min-height: 0;
-  padding: var(--space-5) var(--space-5) var(--space-7);
+  padding: var(--space-5) var(--space-5) var(--space-6);
   overflow-y: auto;
   overscroll-behavior: contain;
   border-right: 1px solid var(--color-line);
-  background: var(--color-bg);
+  background: var(--color-surface);
 }
 
-.search__map {
-  position: relative;
-  min-height: 0;
-}
-
-.search__map-canvas {
-  position: absolute;
-  inset: 0;
-}
-
-.search__area {
-  position: absolute;
-  top: var(--space-4);
-  left: 50%;
-  z-index: 1000;
-  translate: -50% 0;
-  box-shadow: 0 6px 20px rgb(var(--color-text-rgb) / 0.25);
-}
-
-/* ---------- Place search ---------- */
-.place-search__row {
+.finder__head {
   display: flex;
-  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
-.place-search__submit {
+.finder__title {
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.finder__title:focus {
+  outline: none;
+}
+
+.finder__close {
+  display: none;
   flex: none;
-  border-color: var(--color-field-border);
-  box-shadow: none;
+  border-color: var(--color-line);
 }
 
+.finder {
+  display: grid;
+  gap: 20px;
+}
+
+.finder__step {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.finder__label {
+  display: block;
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--color-text);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.finder__hint {
+  margin-top: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.finder__step .field__message:empty {
+  display: none;
+}
+
+.finder__submit {
+  width: 100%;
+  min-height: 56px;
+  border-radius: 14px;
+  font-size: 1.05rem;
+}
+
+/* Large, filled fields, as in ride apps. */
+.where__input,
+.when__input {
+  min-height: 56px;
+  border-color: transparent;
+  border-radius: 12px;
+  background: #eef2f6;
+  font-size: 1rem;
+}
+
+.where__input:hover,
+.when__input:hover {
+  border-color: var(--color-field-border);
+}
+
+.where__input:focus,
+.when__input:focus {
+  border-color: var(--color-accent);
+  background: var(--color-surface);
+}
+
+/* ---------- Where? with suggestions ---------- */
+.where {
+  position: relative;
+}
+
+.where__icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  width: 22px;
+  height: 22px;
+  color: var(--color-accent);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.where__input {
+  padding-left: 46px;
+}
+
+.where__locate {
+  margin-top: var(--space-1);
+}
+
+.where__locate svg {
+  width: 18px;
+  height: 18px;
+}
+
+.suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 30;
+  max-height: min(340px, 50vh);
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: 0 16px 40px rgb(var(--color-text-rgb) / 0.16);
+}
+
+.suggestion {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.suggestion:hover,
+.suggestion[aria-selected="true"] {
+  background: rgb(var(--color-accent-rgb) / 0.09);
+}
+
+.suggestion__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.suggestion__detail {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.suggestion--lookup {
+  margin-top: 4px;
+  border-top: 1px solid var(--color-line);
+  border-radius: 0 0 10px 10px;
+}
+
+.suggestion--lookup:first-child {
+  margin-top: 0;
+  border-top: 0;
+  border-radius: 10px;
+}
+
+.suggestion--lookup .suggestion__name {
+  color: var(--color-accent);
+}
+
+/* After a place lookup: the other places it found. */
 .place-choices {
   margin-top: var(--space-2);
   font-size: var(--text-sm);
@@ -89,80 +230,325 @@
   background: rgb(var(--color-accent-rgb) / 0.08);
 }
 
-/* ---------- Filters ---------- */
-.filters {
-  margin-top: var(--space-3);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-line);
-}
-
-.filters__toggle {
-  display: none;
-}
-
-.filters__group {
-  min-width: 0;
-  margin: 0 0 var(--space-4);
-  padding: 0;
-  border: 0;
-}
-
-.filters__row {
+/* ---------- What type of parking? ---------- */
+.type-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.type-option {
+  position: relative;
+  display: flex;
+}
+
+.type-option input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.type-option__box {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 14px;
+  border: 1px solid var(--color-field-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  font-weight: 600;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.type-option__box svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--color-text-muted);
+}
+
+.type-option input:hover + .type-option__box {
+  border-color: var(--color-accent);
+}
+
+/* Chosen: a thicker accent border and a tint (never colour alone: the border changes). */
+.type-option input:checked + .type-option__box {
+  border-color: var(--color-accent);
+  background: rgb(var(--color-accent-rgb) / 0.07);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.type-option input:checked + .type-option__box svg {
+  color: var(--color-accent);
+}
+
+.type-option input:focus-visible + .type-option__box {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* ---------- When? Arrive and Leave, joined like a route ---------- */
+.when {
+  position: relative;
+  display: grid;
   gap: var(--space-3);
-  margin-bottom: var(--space-4);
 }
 
-.filters__group .filters__row {
-  margin-bottom: 0;
+/* The line from the arrive dot to the leave square. */
+.when::before {
+  content: "";
+  position: absolute;
+  top: 52px;
+  bottom: 28px;
+  left: 6px;
+  border-left: 2px solid rgb(var(--color-text-rgb) / 0.2);
 }
 
-/* A date and time needs the panel's full width to show in full. */
-.filters__row--stack {
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
+.when__row {
+  display: grid;
+  grid-template-areas:
+    "dot label"
+    "dot input";
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: var(--space-3);
+  align-items: center;
 }
 
-.filters__sublabel {
-  display: block;
+.when__dot {
+  grid-area: dot;
+  align-self: end;
+  width: 14px;
+  height: 14px;
+  margin-bottom: 21px;
+  border: 3px solid var(--color-accent);
+  border-radius: 50%;
+  background: var(--color-surface);
+}
+
+.when__dot--end {
+  border-color: var(--color-text);
+  border-radius: 3px;
+  background: var(--color-text);
+}
+
+.when__label {
+  grid-area: label;
   margin-bottom: 4px;
   color: var(--color-text-muted);
-  font-size: var(--text-xs);
-}
-
-.filters__time {
-  padding-right: var(--space-2);
   font-size: var(--text-sm);
+  font-weight: 600;
 }
 
-.filters__hint {
-  margin-top: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
+.when__input {
+  grid-area: input;
+  min-width: 0;
 }
 
-.filters__group .field__message:empty {
+/* ---------- Results: the bar, then the list or the map ---------- */
+.search__results {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-bg);
+}
+
+.trip {
   display: none;
 }
 
-/* ---------- Results ---------- */
-.results {
-  margin-top: var(--space-4);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-line);
+.results-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface);
 }
 
 .results__title {
-  font-size: 1.15rem;
+  flex: 1 1 200px;
+  order: 2;
+  font-size: 1.05rem;
   font-weight: 600;
   line-height: 1.35;
 }
 
+.results__title:focus {
+  outline: none;
+}
+
+.view-toggle {
+  display: inline-flex;
+  flex: none;
+  order: 1;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: #e6ecf2;
+}
+
+.view-toggle__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.view-toggle__option svg {
+  width: 18px;
+  height: 18px;
+}
+
+.view-toggle__option:hover {
+  color: var(--color-text);
+}
+
+.view-toggle__option[aria-pressed="true"] {
+  background: var(--color-surface);
+  box-shadow: 0 1px 3px rgb(var(--color-text-rgb) / 0.18);
+  color: var(--color-text);
+}
+
+.view-toggle__option:focus-visible {
+  outline: var(--focus-width) solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.results-bar__filters {
+  display: inline-flex;
+  flex: none;
+  order: 3;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.results-bar__filters svg {
+  width: 18px;
+  height: 18px;
+}
+
+.results-bar__filters:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.results-views {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.results {
+  position: absolute;
+  inset: 0;
+  padding: var(--space-4) var(--space-5) var(--space-7);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.search__map {
+  position: absolute;
+  inset: 0;
+}
+
+[data-view="list"] .search__map,
+[data-view="map"] .results {
+  visibility: hidden;
+}
+
+.search__map-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.search__area {
+  position: absolute;
+  top: var(--space-4);
+  left: 50%;
+  z-index: 1000;
+  translate: -50% 0;
+  box-shadow: 0 6px 20px rgb(var(--color-text-rgb) / 0.25);
+}
+
+/* On the map: how many of the results are drawn, and the next page. */
+.map-more {
+  position: absolute;
+  bottom: var(--space-5);
+  left: 50%;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: calc(100% - 2 * var(--space-4));
+  padding: 6px 6px 6px var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  box-shadow: 0 6px 20px rgb(var(--color-text-rgb) / 0.25);
+  font-size: var(--text-sm);
+  translate: -50% 0;
+}
+
+.map-more__progress {
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.map-more__button {
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.map-more__button:hover {
+  background: var(--color-accent-strong);
+}
+
+.map-more__button[aria-disabled="true"] {
+  background: rgb(var(--color-text-rgb) / 0.1);
+  color: var(--color-text-muted);
+  cursor: progress;
+}
+
+/* ---------- Result cards ---------- */
 .results__list {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: var(--space-3);
-  margin-top: var(--space-4);
 }
 
 .result {
@@ -170,6 +556,7 @@
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
   gap: 14px;
+  height: 100%;
   padding: var(--space-3);
   border: 1px solid var(--color-line);
   border-radius: 12px;
@@ -286,6 +673,10 @@
   font-size: var(--text-sm);
 }
 
+.results__list:empty + .results__state {
+  margin-top: 0;
+}
+
 .results__state-title {
   margin-bottom: 4px;
   color: var(--color-text);
@@ -312,79 +703,204 @@
   font-size: var(--text-sm);
 }
 
-.view-switch {
+/* ---------- Filters sheet ---------- */
+.filters-sheet {
+  width: min(520px, calc(100vw - 24px));
+}
+
+.filters {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 24px);
+}
+
+.filters__body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow-y: auto;
+}
+
+.filters__actions {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-line);
+}
+
+.filters__group {
+  min-width: 0;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: 0;
+}
+
+.filters__row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.filters__group .filters__row {
+  margin-bottom: 0;
+}
+
+.filters__group .field__message:empty {
   display: none;
 }
 
-/* ---------- Phones and small tablets ---------- */
+/* ---------- Phones and small tablets: one view at a time ---------- */
 @media (max-width: 899px) {
   .search {
-    display: block;
+    display: flex;
+    flex-direction: column;
   }
 
+  /* The panel opens over the results (the header stays). */
   .search__panel {
-    height: 100%;
-    padding: var(--space-4) var(--gutter) 104px;
+    display: none;
+    padding: var(--space-4) var(--gutter) var(--space-6);
     border-right: 0;
   }
 
-  /* The map stays laid out (so Leaflet keeps its size) and is only hidden from view. */
-  .search__map {
+  [data-finder="open"] .search__panel {
     position: absolute;
     inset: 0;
+    z-index: 1200;
+    display: block;
   }
 
-  [data-view="list"] .search__map,
-  [data-view="map"] .search__panel {
-    visibility: hidden;
+  .finder__head {
+    margin-bottom: var(--space-4);
   }
 
-  .filters__toggle {
+  .finder__title {
+    font-size: 1.4rem;
+  }
+
+  .finder__close {
     display: inline-flex;
+  }
+
+  .finder {
+    gap: var(--space-4);
+  }
+
+  .search__results {
+    flex: 1;
+  }
+
+  .trip {
+    display: flex;
     align-items: center;
-    gap: 6px;
-    min-height: 40px;
-    padding: 0 var(--space-4);
-    border: 1px solid var(--color-field-border);
-    border-radius: var(--radius-pill);
+    gap: var(--space-3);
+    min-height: 60px;
+    margin: var(--space-3) var(--gutter) 0;
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
     background: var(--color-surface);
+    box-shadow: var(--shadow-card);
     color: var(--color-text);
     font: inherit;
-    font-size: var(--text-sm);
-    font-weight: 600;
+    text-align: left;
     cursor: pointer;
   }
 
-  .filters[data-open="false"] .filters__body {
-    display: none;
+  .trip__icon {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    color: var(--color-accent);
   }
 
-  .filters[data-open="true"] .filters__body {
-    margin-top: var(--space-4);
+  .trip__text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
   }
 
-  .view-switch {
-    position: fixed;
-    bottom: max(var(--space-5), env(safe-area-inset-bottom));
-    left: 50%;
-    z-index: 1100;
-    display: inline-flex;
-    align-items: center;
-    min-height: 48px;
-    padding: 0 var(--space-5);
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: var(--color-text);
-    box-shadow: 0 8px 24px rgb(var(--color-text-rgb) / 0.35);
-    color: #fff;
-    font: inherit;
+  .trip__where,
+  .trip__detail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .trip__where {
+    font-weight: 600;
+  }
+
+  .trip__detail {
+    color: var(--color-text-muted);
+    font-size: var(--text-xs);
+  }
+
+  .trip__edit {
+    flex: none;
+    color: var(--color-accent);
     font-size: var(--text-sm);
     font-weight: 600;
-    translate: -50% 0;
-    cursor: pointer;
+  }
+
+  .results-bar {
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--gutter) var(--space-2);
+    border-bottom: 0;
+    background: transparent;
+  }
+
+  .view-toggle {
+    flex: 1 1 auto;
+  }
+
+  .view-toggle__option {
+    flex: 1;
+    justify-content: center;
+    min-height: 38px;
+    padding: 0 12px;
+  }
+
+  .results-bar__filters {
+    padding: 0 14px;
+  }
+
+  .results__title {
+    flex-basis: 100%;
+    order: 4;
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--color-text-muted);
+  }
+
+  .results {
+    padding: var(--space-2) var(--gutter) var(--space-7);
   }
 
   .search__area {
     top: var(--space-3);
+  }
+
+  /* The sheet rises from the bottom. */
+  .filters-sheet {
+    width: 100%;
+    max-width: 100%;
+    margin: auto 0 0;
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  }
+
+  .filters {
+    max-height: 88dvh;
+  }
+}
+
+@media (max-width: 399px) {
+  .result {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+
+  .type-option__box {
+    gap: 8px;
+    padding: 0 10px;
+    font-size: var(--text-sm);
   }
 }

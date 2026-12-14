@@ -19,6 +19,8 @@ from app.modules.geo.cache import GeoCache
 from app.modules.geo.geocoding import Geocoder
 from app.modules.geo.hot_zones import HotZones
 from app.modules.geo.schemas import (
+    AreaPage,
+    AreaParams,
     BboxParams,
     HotZoneList,
     NearbyParams,
@@ -31,6 +33,7 @@ router = APIRouter()
 
 # Rate limits (spec 16.3; values in docs/DECISIONS.md D27/D28).
 PLACE_SEARCH_PER_IP = Rule("place_search_ip", 30, 60)
+AREA_SUGGEST_PER_IP = Rule("area_suggest_ip", 120, 60)
 
 
 def _search_rule(requests_per_minute: int) -> Rule:
@@ -110,6 +113,20 @@ def search_places(
 ) -> PlacePage:
     limiter.enforce(PLACE_SEARCH_PER_IP, _client(meta))
     return service.find_places(cache, geocoder, limiter, params)
+
+
+@router.get(
+    "/search/areas",
+    summary="Areas with live parking matching typed text (the search page's suggestions)",
+)
+def suggest_areas(
+    params: Annotated[AreaParams, Query()],
+    session: SessionDep,
+    limiter: RateLimiterDep,
+    meta: MetaDep,
+) -> AreaPage:
+    limiter.enforce(AREA_SUGGEST_PER_IP, _client(meta))
+    return service.suggest_areas(session, params)
 
 
 @router.get(

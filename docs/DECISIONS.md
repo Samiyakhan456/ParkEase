@@ -1222,6 +1222,28 @@ The project is under the MIT licence (`LICENSE`). Vendored libraries keep their 
   `make demo`). A new `JWT_SECRET` signs everyone out and voids pending one-time codes; a new
   QR secret voids issued passes until they are fetched again (D54).
 
+### D90. "Where?" suggestions from ParkEase's own areas (owner's choice "ParkEase areas")
+- **Why:** the redesigned search page (F11) suggests places as the person types. D29's
+  geocoder cannot do that: Nominatim's usage policy forbids search-as-you-type.
+- **Endpoint (not in the spec):** `GET /api/v1/search/areas?q=` (2 to 100 characters) returns
+  up to 6 areas that have live listings (LIST-R2: switched on, approved, host in good
+  standing), each with its name, a label ("Andheri East, Mumbai"), the average position of its
+  live listings and how many there are. Text matches the start of the area's name, the start
+  of a later word in it ("west"), or the start of its city; digits match the start of the
+  pincode, and the label then names it. Areas named with the text come first, then those with
+  the most spaces. `%`, `_` and `\` in the text are matched literally.
+- **Where the areas come from:** a listing's `address_components`: `area` (the seed's key) or
+  `locality` (the key in the API's examples), with `city` and `postcode`. The host listing form
+  saves only the free-text address, so a host's own listing appears in suggestions only if a
+  client sent those parts; it is still found by the place lookup and by map search.
+- **Owned by the Listing module** (`listing/service.py` `suggest_areas`), reached from the Geo
+  service, like every other search (spec 6.2). No third party is called, nothing is cached
+  (about 13 ms over the 10,000 seeded listings), and the typed text is never logged.
+- **Rate limit:** 120 a minute per IP (`area_suggest_ip`); the page asks 200 ms after typing
+  stops and cancels the previous request.
+- **Unchanged:** pressing Find parking with text that is not an area name still uses D29's
+  place lookup, once, on submit.
+
 ## Frontend (decided with the owner)
 
 ### F1. Visual design departs from spec 15.2/15.3
@@ -1470,3 +1492,23 @@ Still open: spec item 3, the map-pin booking widget, has no place on the page ye
   a privacy policy or a contact address yet, and describe what the demo does with data.
 - The pages use the app header and footer, a narrow reading column and the landing theme; the
   FAQ uses native disclosure elements, so it needs no script and works with the keyboard.
+
+### F11. Search page as a ride-app flow (owner's request; choices "ParkEase areas", "Toggle on desktop too")
+- **Panel:** three labelled steps and one main button: **Where?** (suggestions, D90; Use my
+  location), **What type of parking?** (Any, Open, Covered, Underground: the data model's only
+  types, so no "driveway" or "garage"), **When?** (Arrive and Leave, India time), then
+  **Find parking**. Large filled fields (56 px), one type at a time; a link carrying several
+  types (from the old page) is still searched as sent.
+- **What applies when:** a chosen suggestion, a type, a time and every filter apply at once;
+  typed text applies on Find parking (an exact area name, else the place lookup). So the list
+  and the map always show what the panel says.
+- **List | Map toggle above the results, on every screen size:** one view at a time. Both
+  views draw the same search (one request, one set of results), so switching loads nothing
+  and keeps the filters; the view is kept in the address (`view=map`). The map has its own
+  "Show more" (it shows the loaded results, 50 at a time, like the list).
+- **Other filters** (features, vehicle, booking type, price, distance, sort) moved into a
+  Filters sheet (a bottom sheet on phones); the button counts the ones that are on.
+- **Phones (below 900 px):** the panel opens over the results (first visit, or Edit on the
+  one-line trip summary: place, type, time); after a search it closes and the results take the
+  screen under the summary and the compact toggle; the map fills the rest. Escape or the close
+  button returns to the results with the focus on the summary.
