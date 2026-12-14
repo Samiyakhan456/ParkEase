@@ -50,7 +50,7 @@ services:
         sync: false
       # The site's address (links in messages); the Vercel project.
       - key: PUBLIC_BASE_URL
-        value: https://parkease.vercel.app
+        value: https://parkease-nu-vert.vercel.app
       - key: GEOCODER_USER_AGENT
         value: ParkEase/0.3 (demo deployment)
       # No metrics server inside the shared container.

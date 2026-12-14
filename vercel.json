@@ -9,19 +9,19 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://parkease-api.onrender.com/api/:path*"
+      "destination": "https://parkease-api-qy8f.onrender.com/api/:path*"
     },
     {
       "source": "/media/:path*",
-      "destination": "https://parkease-api.onrender.com/media/:path*"
+      "destination": "https://parkease-api-qy8f.onrender.com/media/:path*"
     },
     {
       "source": "/healthz",
-      "destination": "https://parkease-api.onrender.com/healthz"
+      "destination": "https://parkease-api-qy8f.onrender.com/healthz"
     },
     {
       "source": "/readyz",
-      "destination": "https://parkease-api.onrender.com/readyz"
+      "destination": "https://parkease-api-qy8f.onrender.com/readyz"
     }
   ],
   "headers": [
